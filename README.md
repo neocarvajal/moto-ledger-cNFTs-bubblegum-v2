@@ -46,18 +46,18 @@ Cada reconocimiento es una **hoja de un árbol de Merkle**: no crea una cuenta N
 
 ## Tecnologías
 
-| Capa         | Tecnología                                           | Uso en MotoLedger                                                                                             |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Frontend     | **Next.js 16**, React 19, TypeScript, Tailwind CSS 4 | Dashboard de concesionario, ventas y reconocimientos.                                                         |
-| Blockchain   | **Solana**, `@solana/kit` 8, Wallet Standard         | Conexión de wallet, envío de transacciones y lectura de cuentas.                                              |
-| Programa     | **Anchor**, clientes generados con **Codama**        | Cuentas `Venta`, `Cliente`, `Concesionario`, `WalletCliente` y las PDA de reconocimientos.                    |
-| cNFT         | **Metaplex Bubblegum V2** (`mpl-bubblegum` 5.x)      | `createTreeV2`, `mintV2`, hojas del árbol y reconciliación de mints.                                          |
-| Colección    | **Metaplex Core** (`mpl-core` 1.x)                   | Colección del concesionario con plugin `BubblegumV2`.                                                         |
-| Umi          | **Umi 1.x** + `umi-bundle-defaults`                  | Construcción de instrucciones Metaplex; se convierten a `@solana/kit` para que las firme la wallet conectada. |
-| Indexación   | **DAS API** con RPC de Helius Devnet                 | Listar cNFTs emitidos y detectar duplicados.                                                                  |
-| Metadata     | **Pinata / IPFS**                                    | Imágenes y JSON públicos de la colección y de los tres hitos.                                                 |
-| Fidelización | **Token-2022** (TokenMetadata)                       | Puntos de lealtad complementarios; no sustituyen al reconocimiento cNFT.                                      |
-| Despliegue   | **Vercel**                                           | Aplicación pública en `https://moto-ledger-cnfts-bubblegum.vercel.app/`.                                      |
+| Capa         | Tecnología                                                        | Uso en MotoLedger                                                                                             |
+| ------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Frontend     | **Next.js 16**, React 19, TypeScript, Tailwind CSS 4              | Dashboard de concesionario, ventas y reconocimientos.                                                         |
+| Blockchain   | **Solana**, `@solana/kit` 8, Wallet Standard                      | Conexión de wallet, envío de transacciones y lectura de cuentas.                                              |
+| Programa     | **Anchor**, clientes generados con **Codama**                     | Cuentas `Venta`, `Cliente`, `Concesionario`, `WalletCliente` y las PDA de reconocimientos.                    |
+| cNFT         | **Metaplex Bubblegum V2** (`mpl-bubblegum` 5.x)                   | `createTreeV2`, `mintV2`, hojas del árbol y reconciliación de mints.                                          |
+| Colección    | **Metaplex Core** (`mpl-core` 1.x)                                | Colección del concesionario con plugin `BubblegumV2`.                                                         |
+| Umi          | **Umi 1.x** + `umi-bundle-defaults`                               | Construcción de instrucciones Metaplex; se convierten a `@solana/kit` para que las firme la wallet conectada. |
+| Indexación   | **DAS API** con RPC de [Helius](https://www.helius.dev/es) Devnet | Listar cNFTs emitidos y detectar duplicados.                                                                  |
+| Metadata     | **Pinata / IPFS**                                                 | Imágenes y JSON públicos de la colección y de los tres hitos.                                                 |
+| Fidelización | **Token-2022** (TokenMetadata)                                    | Puntos de lealtad complementarios; no sustituyen al reconocimiento cNFT.                                      |
+| Despliegue   | **Vercel**                                                        | Aplicación pública en `https://moto-ledger-cnfts-bubblegum.vercel.app/`.                                      |
 
 ## Cómo funciona el flujo cNFT
 
@@ -117,6 +117,8 @@ NEXT_PUBLIC_DAS_RPC_URL=https://devnet.helius-rpc.com/?api-key=TU_API_KEY
 | `PINATA_JWT`              | Autoriza las cargas de imágenes y JSON a Pinata desde la ruta del servidor.          | **Privada. Nunca usar prefijo `NEXT_PUBLIC_`.**                      |
 | `NEXT_PUBLIC_GATEWAY_URL` | Gateway HTTPS público para resolver CIDs de IPFS y recuperar imágenes desde el JSON. | Pública.                                                             |
 | `NEXT_PUBLIC_DAS_RPC_URL` | RPC con soporte DAS para listar y consultar cNFTs (Helius Devnet en el ejemplo).     | Pública en el bundle del navegador: usa una clave limitada a Devnet. |
+
+`NEXT_PUBLIC_DAS_RPC_URL` debe apuntar a un RPC **compatible con DAS**, no a un RPC estándar de Solana. Crea una cuenta en [Helius](https://www.helius.dev/es), genera una API key para **Devnet** y copia su endpoint con DAS habilitado (`https://devnet.helius-rpc.com/?api-key=TU_API_KEY`). La DAS API es la que permite consultar los cNFTs de una colección con `getAssetsByGroup` y comprobar duplicados antes de emitir. Como la variable viaja al navegador, usa una clave limitada a Devnet.
 
 En Vercel, agrega las mismas variables en **Project Settings → Environment Variables** y haz un nuevo deployment. Sin `NEXT_PUBLIC_DAS_RPC_URL`, el dashboard avisará y no podrá listar ni evitar duplicados.
 
