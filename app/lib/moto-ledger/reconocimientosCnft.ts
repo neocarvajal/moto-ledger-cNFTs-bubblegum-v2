@@ -21,9 +21,9 @@ import { findConfiguracionCnftPda } from "./src/generated/pdas/configuracionCnft
  * Dashboard-facing cNFT recognition operations.
  *
  * The tree/collection pair lives in the on-chain ConfiguracionCnft PDA, scoped
- * to the owner that created it and the dealership. The collection address and
- * the per-milestone metadata URIs remain in the existing ReconocimientoColeccion
- * account, so its layout is unchanged.
+ * to the owner that created it and the dealership. ReconocimientoColeccion keeps
+ * its original collection and the milestone metadata URIs, so its layout is
+ * unchanged; the cNFT collection is authoritative in the new PDA.
  */
 
 export type CnftConfig = {

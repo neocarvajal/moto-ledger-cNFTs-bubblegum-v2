@@ -186,11 +186,8 @@ export function RecognitionCnftManagement({
     setLoading(true);
     setError("");
     try {
-      const onChain = await loadOnChainConfig();
+      await loadOnChainConfig();
       const storedConfig = await readCnftConfigOnChain(client.rpc, owner, concesionario);
-      if (storedConfig && onChain && storedConfig.collection !== onChain.collection) {
-        throw new Error("La colección de la PDA cNFT no coincide con la colección registrada del concesionario.");
-      }
       setCnftConfig(storedConfig);
       setTreeInput(storedConfig?.tree ?? "");
       setExistingCollection((current) => current || storedConfig?.collection || "");
@@ -563,6 +560,7 @@ export function RecognitionCnftManagement({
                   <a href={getExplorerUrl(`address/${cnftConfig.collection}`)} target="_blank" rel="noopener noreferrer" className="block break-all font-mono text-[9px] text-[#e60012] underline decoration-dotted underline-offset-2">{cnftConfig.collection} ↗</a>
                   <p className="text-[9px] font-semibold text-[#555e68]">Árbol</p>
                   <a href={getExplorerUrl(`address/${cnftConfig.tree}`)} target="_blank" rel="noopener noreferrer" className="block break-all font-mono text-[9px] text-[#e60012] underline decoration-dotted underline-offset-2">{cnftConfig.tree} ↗</a>
+                  <p className="text-[9px] text-[#9299a1]">Fuente de verdad: PDA cNFT. La cuenta original del concesionario conserva su colección previa y las URI de los hitos.</p>
                 </div>
               ) : (
                 <>
