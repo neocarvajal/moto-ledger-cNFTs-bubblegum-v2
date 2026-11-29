@@ -1795,7 +1795,9 @@ pub struct CanjearServicio<'info> {
         seeds = [b"canje_servicio", cliente.key().as_ref(), id_canje.to_le_bytes().as_ref()],
         bump
     )]
-    pub canje_servicio: Account<'info, CanjeServicio>,
+    // El recibo se guarda en el heap para no exceder el límite de stack de
+    // CanjearServicio::try_accounts y evitar fallos al serializar el canje.
+    pub canje_servicio: Box<Account<'info, CanjeServicio>>,
 
     #[account(address = anchor_spl::token_2022::ID)]
     pub token_program: Interface<'info, TokenInterface>,
