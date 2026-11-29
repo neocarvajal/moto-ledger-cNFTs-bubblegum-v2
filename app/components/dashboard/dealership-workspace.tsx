@@ -32,7 +32,7 @@ import { SalesManagement } from "./sales-management";
 import { ServicesManagement } from "./services-management";
 import { SettingsManagement } from "./settings-management";
 import { LoyaltyManagement } from "./loyalty-management";
-import { RecognitionManagement } from "./recognition-management";
+import { RecognitionCnftManagement } from "./recognition-cnft-management";
 
 type DealershipRecord = { address: string; data: Concesionario };
 
@@ -481,13 +481,12 @@ export function DealershipWorkspace({
       )}
 
 
-      {dealership && activeModule === "recognitions" && (
+      {dealership && activeModule === "cnft" && (
         <div className="xl:col-span-2">
-          <RecognitionManagement
+          <RecognitionCnftManagement
             key={`${dealership.address}:${activeModule}`}
             concesionario={dealership.address}
             nombreConcesionario={dealership.data.nombreConcesionario}
-            onNavigate={onNavigate}
           />
         </div>
       )}

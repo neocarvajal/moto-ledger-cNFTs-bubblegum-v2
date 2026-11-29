@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 !agente/.env.example
 
 # vercel
@@ -47,6 +48,7 @@ Cargo*
 Anchor*
 pnpm-workspace*
 skills-lock*
+.agent-instructions*
 # Local customer association migration artifacts
 customer-association-migration-report.json
 scripts/customer-association-mapping.json

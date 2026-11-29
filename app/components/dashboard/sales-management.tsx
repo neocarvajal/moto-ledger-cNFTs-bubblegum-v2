@@ -19,11 +19,14 @@ import {
 import { toast } from "sonner";
 import { useAppClient } from "../../lib/client-provider";
 import { useCluster } from "../cluster-context";
+import { recognitionMilestone } from "../../lib/moto-ledger/recognitions";
 import {
-  buildRecognitionAssetInstructions,
-  recognitionAlreadyIssued,
-  recognitionMilestone,
-} from "../../lib/moto-ledger/recognitions";
+  cnftAlreadyIssued,
+  cnftIdFromTransaction,
+  prepareCnftRecognition,
+  readCnftConfig,
+  type CnftConfig,
+} from "../../lib/moto-ledger/reconocimientosCnft";
 import { notifyTransactionSuccess } from "../../lib/transaction-toast";
 import {
   deriveAsociacionClientePda,
@@ -69,7 +72,7 @@ type SaleConfirmation = {
   saleAddress: string;
   customerName: string;
   motorcycle: string;
-  recognition: { milestone: number; asset: string } | null;
+  recognition: { milestone: number; asset: string | null } | null;
   recognitionPending: number | null;
 };
 type SaleDetails = {
@@ -109,7 +112,7 @@ export function SalesManagement({
   const client = useAppClient();
   const connected = useConnectedWallet(client);
   const connectedAccountAddress = connected?.account.address;
-  const { cluster, getExplorerUrl } = useCluster();
+  const { getExplorerUrl } = useCluster();
   const [motorcycles, setMotorcycles] = useState<MotorcycleRecord[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [loyaltyTokenSymbol, setLoyaltyTokenSymbol] = useState<string | null>(null);
@@ -118,6 +121,7 @@ export function SalesManagement({
   const [selectedCustomerAddress, setSelectedCustomerAddress] = useState("");
   const [customerWalletStatus, setCustomerWalletStatus] = useState<"idle" | "loading" | "linked" | "unlinked" | "error">("idle");
   const [customerWalletAddress, setCustomerWalletAddress] = useState("");
+  const [recognitionWalletOverride, setRecognitionWalletOverride] = useState("");
   const [loyaltyProgramAvailable, setLoyaltyProgramAvailable] = useState(false);
   const [serial, setSerial] = useState("");
   const [cedula, setCedula] = useState("");
@@ -263,6 +267,7 @@ export function SalesManagement({
       setCustomerName("");
       setCustomerWalletStatus("idle");
       setCustomerWalletAddress("");
+      setRecognitionWalletOverride("");
       return;
     }
 
@@ -309,6 +314,7 @@ export function SalesManagement({
       setCustomerName("");
       setCustomerWalletStatus("idle");
       setCustomerWalletAddress("");
+      setRecognitionWalletOverride("");
     } catch (error) {
       console.error("No se pudieron cargar los clientes para ventas:", error);
       toast.error("No se pudieron consultar los clientes registrados del concesionario en Solana.");
@@ -451,7 +457,7 @@ export function SalesManagement({
       let awardedPoints: bigint | null = null;
       let awardedTokenSymbol: string | null = null;
       let awardedWallet: string | null = null;
-      let awardedRecognition: { milestone: number; asset: string } | null = null;
+      let awardedRecognition: { milestone: number; asset: string | null } | null = null;
       let recognitionInstructions: Instruction[] = [];
       let recognitionIssued = false;
       let customerWalletAddress: string | null = null;
@@ -464,7 +470,7 @@ export function SalesManagement({
           const linkedWallet = await client.registro.accounts.walletCliente.fetch(walletCliente);
           customerWalletAddress = linkedWallet.data.wallet;
         } catch (walletLookupError) {
-          console.warn("No se pudo consultar la wallet del cliente; la venta continuará sin emisión NFT automática:", walletLookupError);
+          console.warn("No se pudo consultar la wallet del cliente; la venta continuará sin emisión cNFT automática:", walletLookupError);
         }
       }
       let eligibleRecognitionMilestone: number | null = null;
@@ -473,6 +479,7 @@ export function SalesManagement({
         collection: string;
         metadataUri: string;
         milestones: Partial<Record<1 | 3 | 5, { metadataUri: string }>>;
+        cnft: CnftConfig | null;
       } | null = null;
       try {
         const [recognitionConfigPda] = await deriveReconocimientoColeccionPda(dealerAddress);
@@ -493,6 +500,7 @@ export function SalesManagement({
                 3: { metadataUri: recognitionAccount.data.hito3MetadataUri },
                 5: { metadataUri: recognitionAccount.data.hito5MetadataUri },
               },
+              cnft: readCnftConfig(owner, concesionario),
             };
           }
         }
@@ -533,39 +541,39 @@ export function SalesManagement({
       if (milestone) {
         eligibleRecognitionMilestone = milestone;
         const metadataUri = recognitionConfig?.milestones?.[milestone]?.metadataUri;
-        if (recognitionConfig && customerWalletAddress && metadataUri) {
+        const cnftConfig = recognitionConfig?.cnft;
+        // The optional field overrides the linked WalletCliente; without either,
+        // the sale still lands and the cNFT stays in the pending queue.
+        const recognitionDestination = recognitionWalletOverride.trim() || customerWalletAddress;
+        if (recognitionConfig && cnftConfig && recognitionDestination && metadataUri) {
           try {
-            const alreadyIssued = await recognitionAlreadyIssued(
-              cluster,
-              recognitionConfig.collection,
-              cliente,
-              dealerAddress,
+            const alreadyIssued = await cnftAlreadyIssued(
+              cnftConfig.collection,
+              customerId,
               milestone
             );
             if (alreadyIssued) {
               eligibleRecognitionMilestone = null;
             } else {
-              const built = await buildRecognitionAssetInstructions({
-                cluster,
+              recognitionInstructions = prepareCnftRecognition({
                 owner,
                 ownerSigner: connected.signer,
-                collection: recognitionConfig.collection,
-                metadataUri,
-                customerWallet: customerWalletAddress,
-                customer: cliente,
-                dealership: dealerAddress,
-                sale: venta,
+                config: cnftConfig,
+                destination: recognitionDestination,
                 milestone,
+                customerId,
+                metadataUri,
               });
-              recognitionInstructions = built.instructions;
-              awardedRecognition = { milestone, asset: built.asset };
+              awardedRecognition = { milestone, asset: null };
             }
           } catch (preparationError) {
             recognitionPreparationError = preparationError instanceof Error
               ? preparationError.message
-              : "No se pudo preparar el NFT.";
-            console.warn("El hito se alcanzó, pero el NFT se procesará desde Reconocimientos:", preparationError);
+              : "No se pudo preparar el cNFT.";
+            console.warn("El hito se alcanzó, pero el cNFT se procesará desde Reconocimientos:", preparationError);
           }
+        } else if (recognitionConfig && !cnftConfig) {
+          recognitionPreparationError ??= "Configura el árbol y la colección en Reconocimientos cNFT.";
         }
       }
 
@@ -611,8 +619,8 @@ export function SalesManagement({
             tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
           });
 
-          // Sale and Token-2022 reward remain atomic. Metaplex Core issuance
-          // runs separately so an NFT failure can never roll back a confirmed sale.
+          // Sale and Token-2022 reward remain atomic. Bubblegum V2 issuance
+          // runs separately so a cNFT failure can never roll back a confirmed sale.
           result = await client.sendTransaction([
             createAtaInstruction,
             saleInstruction,
@@ -652,50 +660,55 @@ export function SalesManagement({
         if (!reconciledOnChain) throw sendError;
       }
 
-      // Core recognition is deliberately issued after the sale has landed.
-      // If this transaction fails, the sale remains confirmed and the module
-      // will expose the milestone in its pending queue for a later retry.
-      if (recognitionInstructions.length > 0 && awardedRecognition) {
+      // cNFT recognition is issued after the sale has landed. If this second
+      // transaction fails, the sale remains confirmed and the milestone stays
+      // in the pending queue for a later retry.
+      if (recognitionInstructions.length > 0 && awardedRecognition && recognitionConfig?.cnft) {
         try {
-          await client.sendTransaction(recognitionInstructions);
+          const recognitionTx = await client.sendTransaction(recognitionInstructions);
           recognitionIssued = true;
+          awardedRecognition.asset = await cnftIdFromTransaction(
+            recognitionTx.context.signature,
+            3
+          );
         } catch (recognitionError) {
-          console.error("La venta quedó registrada, pero el NFT quedó pendiente:", recognitionError);
+          console.error("La venta quedó registrada, pero el cNFT quedó pendiente:", recognitionError);
           for (let attempt = 0; attempt < 5; attempt += 1) {
             if (attempt > 0) {
               await new Promise((resolve) => setTimeout(resolve, 700));
             }
             try {
-              const assetInfo = await client.rpc
-                .getAccountInfo(address(awardedRecognition.asset), { encoding: "base64" })
-                .send();
-              if (assetInfo.value) {
+              if (await cnftAlreadyIssued(
+                recognitionConfig.cnft.collection,
+                customerId,
+                awardedRecognition.milestone
+              )) {
                 recognitionIssued = true;
                 break;
               }
             } catch (reconciliationError) {
-              console.warn("No se pudo verificar todavía el estado del NFT:", reconciliationError);
+              console.warn("No se pudo verificar todavía el estado del cNFT:", reconciliationError);
             }
           }
           if (!recognitionIssued) {
-            console.warn("La emisión automática del NFT quedó pendiente:", recognitionError);
+            console.warn("La emisión automática del cNFT quedó pendiente:", recognitionError);
           }
         }
       }
 
       const recognitionMessage = recognitionIssued && awardedRecognition
-        ? `Reconocimiento NFT de ${awardedRecognition.milestone} ${awardedRecognition.milestone === 1 ? "compra" : "compras"} emitido.`
+        ? `cNFT de ${awardedRecognition.milestone} ${awardedRecognition.milestone === 1 ? "compra" : "compras"} emitido.`
         : eligibleRecognitionMilestone
           ? `El reconocimiento del hito ${eligibleRecognitionMilestone} quedó pendiente de emisión.`
           : "";
       if (eligibleRecognitionMilestone && !recognitionIssued) {
         toast.warning(
           recognitionPreparationError
-            ? `La venta se registró. El NFT quedó pendiente: ${recognitionPreparationError}`
-            : "La venta se registró correctamente. El reconocimiento NFT quedó pendiente y podrás emitirlo desde Reconocimientos."
+            ? `La venta se registró. El cNFT quedó pendiente: ${recognitionPreparationError}`
+            : "La venta se registró correctamente. El reconocimiento cNFT quedó pendiente y podrás emitirlo desde Reconocimientos cNFT."
         );
       } else if (recognitionPreparationError && !eligibleRecognitionMilestone) {
-        toast.warning("La venta se registró, pero no se pudo verificar el progreso NFT. Revisa los pendientes en Reconocimientos.");
+        toast.warning("La venta se registró, pero no se pudo verificar el progreso del reconocimiento. Revisa los pendientes en Reconocimientos cNFT.");
       }
       const successMessage = [
         "Venta registrada correctamente en Solana.",
@@ -726,6 +739,7 @@ export function SalesManagement({
       setSelectedCustomerAddress("");
       setCustomerWalletStatus("idle");
       setCustomerWalletAddress("");
+      setRecognitionWalletOverride("");
       await Promise.all([loadData(), onRegistered()]);
     } catch (error) {
       console.error(error);
@@ -852,6 +866,13 @@ export function SalesManagement({
             <input value={price} onChange={(event) => setPrice(event.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" required placeholder="Ej. 2500" className="w-full rounded-lg border border-[#e2e5e8] px-3 py-2.5 font-mono text-[11px] outline-none focus:border-[#e60012]" />
             <span className="mt-1 block text-[9px] text-[#9aa1a9]">Monto entero registrado en la cuenta on-chain, sin decimales.</span>
           </label>
+
+          <label className="block sm:col-span-2">
+            <span className="mb-2 block text-[10px] font-bold uppercase tracking-[0.08em] text-[#555e68]">4. ¿Dónde quieres recibir tu reconocimiento? <span className="normal-case text-[#9299a1]">(opcional)</span></span>
+            <input value={recognitionWalletOverride} onChange={(event) => setRecognitionWalletOverride(event.target.value)} placeholder={customerWalletAddress || "Wallet del cliente"} spellCheck={false} autoComplete="off" className="w-full rounded-lg border border-[#e2e5e8] px-3 py-2.5 font-mono text-[11px] outline-none focus:border-[#e60012]" />
+            <span className="mt-1 block text-[9px] text-[#9aa1a9]">Si se deja vacío se usa la WalletCliente vinculada. Si no hay ninguna, la venta se registra igual y el hito queda pendiente.</span>
+          </label>
+
           <div className="flex flex-col-reverse gap-3 border-t border-[#eff0f2] pt-5 sm:col-span-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[9px] leading-relaxed text-[#9299a1]">Cuando el cliente ya participa en fidelización, su wallet debe estar vinculada para continuar con una nueva venta.</p>
             {customerName && sales.some((sale) => sale.data.cliente === selectedCustomerAddress) && loyaltyProgramAvailable && customerWalletStatus === "unlinked" ? (
@@ -897,20 +918,27 @@ export function SalesManagement({
             )}
             {lastSaleConfirmation.recognition && (
               <div className="mt-3 rounded-lg border border-[#d8e5f5] bg-white p-4">
-                <p className="text-[9px] font-bold tracking-[0.12em] text-[#42658a]">RECONOCIMIENTO NFT EMITIDO</p>
+                <p className="text-[9px] font-bold tracking-[0.12em] text-[#42658a]">RECONOCIMIENTO cNFT EMITIDO</p>
                 <p className="mt-1 text-[12px] font-bold text-[#252a30]">
                   {lastSaleConfirmation.recognition.milestone} {lastSaleConfirmation.recognition.milestone === 1 ? "compra" : "compras"}
                 </p>
-                <a href={getExplorerUrl(`address/${lastSaleConfirmation.recognition.asset}`)} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all font-mono text-[9px] text-[#42658a] underline decoration-dotted underline-offset-2">
-                  Ver Asset en Explorer: {lastSaleConfirmation.recognition.asset} ↗
-                </a>
+                {lastSaleConfirmation.recognition.asset ? (
+                  <>
+                    <a href={getExplorerUrl(`address/${lastSaleConfirmation.recognition.asset}`)} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all font-mono text-[9px] text-[#42658a] underline decoration-dotted underline-offset-2">
+                      Ver cNFT en Explorer: {lastSaleConfirmation.recognition.asset} ↗
+                    </a>
+                    <p className="mt-2 text-[9px] text-[#6c8b7b]">El activo es una hoja comprimida del árbol Bubblegum V2; su ID se obtuvo de la transacción de mint.</p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-[9px] text-[#6c8b7b]">La transacción de mint fue confirmada. El ID del cNFT aparecerá en el módulo Reconocimientos cNFT cuando el indexador DAS lo procese.</p>
+                )}
               </div>
             )}
             {lastSaleConfirmation.recognitionPending !== null && (
               <div className="mt-3 rounded-lg border border-[#f0dfbd] bg-white p-4">
-                <p className="text-[9px] font-bold tracking-[0.12em] text-[#9a6a20]">RECONOCIMIENTO NFT PENDIENTE</p>
+                <p className="text-[9px] font-bold tracking-[0.12em] text-[#9a6a20]">RECONOCIMIENTO cNFT PENDIENTE</p>
                 <p className="mt-1 text-[10px] text-[#68717b]">
-                  El hito de {lastSaleConfirmation.recognitionPending} {lastSaleConfirmation.recognitionPending === 1 ? "compra" : "compras"} ya se alcanzó. La venta está confirmada; puedes reintentar la emisión desde el módulo Reconocimientos.
+                  El hito de {lastSaleConfirmation.recognitionPending} {lastSaleConfirmation.recognitionPending === 1 ? "compra" : "compras"} ya se alcanzó. La venta está confirmada; puedes reintentar la emisión desde el módulo Reconocimientos cNFT.
                 </p>
               </div>
             )}
