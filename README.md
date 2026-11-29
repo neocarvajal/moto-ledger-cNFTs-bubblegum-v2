@@ -163,19 +163,6 @@ Puedes usar los JPG incluidos en `assets/recognitions/` o seleccionar los tuyos.
 - **Pendientes:** en **Clientes que ya alcanzaron un hito**, usa **Emitir cNFT** o **Emitir todos los disponibles**. Puedes escribir una wallet destino en cada fila como override.
 - **Duplicados:** antes de emitir se consulta DAS; si la indexación va retrasada, se reintenta y se verifica la hoja con la firma de la transacción.
 
-### 6. Actualizar el programa (solo mantenimiento)
-
-El programa compartido se actualiza con el keypair `owner-keypair.json` como upgrade authority:
-
-```bash
-solana program deploy target/deploy/registro.so \
-  --program-id 64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj \
-  --upgrade-authority ~/.config/solana/owner-keypair.json \
-  --url devnet
-```
-
-No uses `anchor deploy` con el keypair regenerado en `target/deploy/registro-keypair.json`: crearía un Program ID nuevo. Tras un cambio en el programa, regenera clientes con `npx codama run js` y actualiza `idl.json`.
-
 ## PDAs y fuente de verdad
 
 | Cuenta                    | Seeds / relación                                | Responsabilidad                                                                                                                                  |
