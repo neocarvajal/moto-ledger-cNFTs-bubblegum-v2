@@ -165,7 +165,7 @@ export async function buildCnftCollectionInstructions({
   };
 }
 
-/** Creates a public tree. This is normally done once by the mentor. */
+/** Creates a public tree. */
 export async function buildPublicTreeInstructions({
   owner,
   ownerSigner,

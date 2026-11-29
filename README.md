@@ -78,7 +78,7 @@ flowchart TD
     G --> L[Emisión manual o por lote desde Reconocimientos]
 ```
 
-1. **Árbol público:** se crea una vez, normalmente por el mentor, con profundidad 14 y buffer 64 (capacidad de 16,384 cNFTs). Su dirección se comparte y se valida antes de guardarse.
+1. **Árbol público:** se crea con profundidad 14 y buffer 64 (capacidad de 16,384 cNFTs). Su dirección se comparte y se valida antes de guardarse.
 2. **Colección cNFT:** cada concesionario crea una colección Core con el plugin `BubblegumV2`, o reutiliza una existente ya verificada. La dirección se guarda en `ConfiguracionCnft`.
 3. **Metadata de los hitos:** cada hito tiene su propia imagen JPG y su JSON público en IPFS. Las tres URI se guardan en `ReconocimientoColeccion` sin cambiar su layout.
 4. **Venta:** se registra primero. MotoLedger cuenta las ventas previas del cliente en ese concesionario para saber si corresponde el hito 1, 3 o 5.
@@ -131,7 +131,7 @@ En Vercel, agrega las mismas variables en **Project Settings → Environment Var
 
 En **Reconocimientos NFT**:
 
-1. Pega la dirección de un árbol público existente y pulsa **Validar árbol**, o despliega uno con **Crear árbol público** (el mentor suele hacerlo una sola vez).
+1. Pega la dirección de un árbol público existente y pulsa **Validar árbol**, o despliega uno con **Crear árbol público**.
 2. Genera y sube la metadata de la colección (**Automática** o **Personalizada**) para obtener la URL HTTPS del JSON.
 3. Pulsa **Crear colección Bubblegum V2**. La app crea la colección Core con el plugin `BubblegumV2` y después escribe árbol + colección en la PDA `ConfiguracionCnft`.
 4. Si la colección ya existe, usa **Usar una colección que ya creaste**; la app verifica que tenga `BubblegumV2` y actualiza la PDA.

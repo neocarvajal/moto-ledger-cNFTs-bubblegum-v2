@@ -582,7 +582,7 @@ export function RecognitionCnftManagement({
                     <button type="button" onClick={() => void reuseCollection()} disabled={busy !== null || !existingCollection.trim() || !treeInput.trim() || !metadataUri.trim()} className="mt-2 rounded-lg border border-[#e2e5e8] px-3 py-2 text-[9px] font-semibold text-[#555e68] hover:border-[#e60012] disabled:opacity-50">Usar esta colección</button>
                   </details>
                   <details className="mt-3 border-t border-[#eff0f2] pt-3">
-                    <summary className="cursor-pointer text-[9px] font-semibold text-[#68717b]">Crear un árbol público (lo hace el mentor una vez)</summary>
+                    <summary className="cursor-pointer text-[9px] font-semibold text-[#68717b]">Crear un árbol público</summary>
                     <p className="mt-1 text-[9px] text-[#9299a1]">Profundidad 14 y buffer 64: 16,384 cNFTs por aproximadamente 0.22 SOL de renta. Cualquier wallet podrá emitir en él.</p>
                     <button type="button" onClick={() => void createTree()} disabled={busy !== null} className="mt-2 rounded-lg border border-[#e2e5e8] px-3 py-2 text-[9px] font-semibold text-[#555e68] hover:border-[#e60012] disabled:opacity-50">{busy === "create-tree" ? "Creando árbol…" : "Crear árbol público"}</button>
                   </details>
