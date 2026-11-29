@@ -1,384 +1,218 @@
-# MotoLedger — Reconocimientos NFT con Metaplex Core
+# MotoLedger — Reconocimientos cNFT con Metaplex Bubblegum V2
 
-MotoLedger registra las ventas de cada concesionario en **Solana** y reconoce la fidelidad de sus clientes mediante NFT creados con **Metaplex Core**. Los reconocimientos se activan al alcanzar **1, 3 y 5 compras dentro del mismo concesionario**.
+> [!TIP]
+> **Quieres probarlo sin configurar nada:** abre **[https://moto-ledger-cnfts-bubblegum.vercel.app/](https://moto-ledger-cnfts-bubblegum.vercel.app/)**.
+> La aplicación ya está desplegada en Vercel y conectada a Solana Devnet. Solo necesitas una wallet Solana compatible.
 
-Este repositorio documenta el flujo de colecciones Core, publicación de metadata en Pinata/IPFS y emisión de Assets NFT. La fidelización mediante Token-2022 es complementaria y no forma parte del flujo principal explicado aquí.
+MotoLedger registra las ventas de cada concesionario en **Solana** y reconoce la fidelidad de sus clientes con **cNFTs (NFT comprimidos)** creados con **Metaplex Bubblegum V2**. Los reconocimientos se activan al alcanzar **1, 3 y 5 compras dentro del mismo concesionario**.
+
+Cada reconocimiento es una **hoja de un árbol de Merkle**: no crea una cuenta NFT independiente, no paga renta por asset y se consulta mediante la **DAS API**. La configuración del árbol y de la colección vive en una **PDA on-chain**, así que la blockchain es la única fuente de verdad.
 
 <p align="center">
   <img src="assets/moto-ledger-dashboard.png" alt="Dashboard de MotoLedger" width="100%">
 </p>
 
-> **Red de demostración:** Solana Devnet  
+> **Red:** Solana Devnet  
 > **Programa Anchor:** [64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj](https://explorer.solana.com/address/64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj?cluster=devnet)  
-> **Aplicación:** [MotoLedger](https://moto-ledger-nfts-metaplex-core.vercel.app/)
+> **App en producción:** [https://moto-ledger-cnfts-bubblegum.vercel.app/](https://moto-ledger-cnfts-bubblegum.vercel.app/)
 
 ---
 
-## Índice
+## Contenido
 
-- [Cómo funciona](#cómo-funciona-el-proceso-completo)
-- [Requisitos previos](#requisitos-previos)
-- [Configurar Pinata](#1-configurar-pinata)
-- [Crear la colección automáticamente](#2-generar-la-metadata-y-crear-la-colección-core)
-- [Cargar metadata de los tres hitos](#3-subir-la-metadata-de-los-tres-hitos)
-- [Emisión automática de NFT](#4-emisión-automática-al-alcanzar-un-hito)
-- [Emitir reconocimientos históricos](#5-procesar-reconocimientos-pendientes)
-- [Imágenes de los hitos](#colección-visual-de-los-tres-hitos)
-- [Qué queda on-chain y qué queda en IPFS](#qué-se-guarda-en-solana-y-qué-se-guarda-en-ipfs)
+- [Qué hace MotoLedger ahora](#qué-hace-motoledger-ahora)
+- [Tecnologías](#tecnologías)
+- [Cómo funciona el flujo cNFT](#cómo-funciona-el-flujo-cnft)
+- [Probar la app desplegada](#probar-la-app-desplegada)
+- [Configuración paso a paso](#configuración-paso-a-paso)
+- [PDAs y fuente de verdad](#pdas-y-fuente-de-verdad)
+- [Compatibilidad con proyectos anteriores](#compatibilidad-con-proyectos-anteriores)
+- [Estado verificable en Devnet](#estado-verificable-en-devnet)
 - [Ejecución local](#ejecución-local)
-- [Evidencia Devnet](#evidencia-devnet)
 - [Seguridad y límites](#seguridad-y-límites)
 
-## Cómo funciona el proceso completo
+## Qué hace MotoLedger ahora
 
-Cada concesionario administra **una colección Metaplex Core propia**. Esa colección agrupa los NFT de sus clientes. La portada y la metadata de la colección son independientes de las imágenes y metadata de cada hito.
+- Registra ventas reales en cuentas Anchor del programa compartido.
+- Calcula el progreso del cliente por **concesionario + cliente**, usando las cuentas `Venta` on-chain.
+- Cuando se alcanza el hito 1, 3 o 5, emite un **cNFT Bubblegum V2** a la wallet del cliente.
+- Mantiene la venta y la emisión en **dos transacciones separadas**: si el mint falla, la venta confirmada nunca se revierte y el hito queda en la cola de pendientes.
+- Consulta y evita duplicados con la **DAS API** (`getAssetsByGroup`) y reconcilia mints recientes con `parseLeafFromMintV2Transaction`.
+- Permite reemitir reconocimientos históricos desde **Reconocimientos NFT → Clientes que ya alcanzaron un hito**, de forma individual o por lote.
+- Usa la wallet `WalletCliente` vinculada como destino, con un **campo opcional de override** en el formulario de ventas y en la lista de pendientes.
+- Guarda el par **árbol/colección cNFT** en la PDA `ConfiguracionCnft`, vinculada al owner y al concesionario. Ya no depende de `localStorage`.
 
-El proceso tiene cuatro etapas:
+> El código de Metaplex Core se conserva como compatibilidad con proyectos anteriores, pero **el flujo principal de reconocimientos es cNFT/Bubblegum V2**.
 
-1. **Preparar Pinata:** configurar el JWT privado y el gateway público.
-2. **Crear la colección:** generar automáticamente su metadata, subirla a IPFS, crear la colección Core y registrar su dirección en la PDA del concesionario.
-3. **Configurar los hitos:** subir los tres JPG y sus JSON a Pinata y guardar las URI de metadata en Solana.
-4. **Emitir reconocimientos:** al completarse una venta que alcanza un hito, crear un Asset Core y asignarlo a la wallet vinculada del cliente. Los hitos anteriores a la configuración se pueden emitir desde el módulo de pendientes.
+## Tecnologías
 
-### Diagrama general
+| Capa         | Tecnología                                           | Uso en MotoLedger                                                                                             |
+| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Frontend     | **Next.js 16**, React 19, TypeScript, Tailwind CSS 4 | Dashboard de concesionario, ventas y reconocimientos.                                                         |
+| Blockchain   | **Solana**, `@solana/kit` 8, Wallet Standard         | Conexión de wallet, envío de transacciones y lectura de cuentas.                                              |
+| Programa     | **Anchor**, clientes generados con **Codama**        | Cuentas `Venta`, `Cliente`, `Concesionario`, `WalletCliente` y las PDA de reconocimientos.                    |
+| cNFT         | **Metaplex Bubblegum V2** (`mpl-bubblegum` 5.x)      | `createTreeV2`, `mintV2`, hojas del árbol y reconciliación de mints.                                          |
+| Colección    | **Metaplex Core** (`mpl-core` 1.x)                   | Colección del concesionario con plugin `BubblegumV2`.                                                         |
+| Umi          | **Umi 1.x** + `umi-bundle-defaults`                  | Construcción de instrucciones Metaplex; se convierten a `@solana/kit` para que las firme la wallet conectada. |
+| Indexación   | **DAS API** con RPC de Helius Devnet                 | Listar cNFTs emitidos y detectar duplicados.                                                                  |
+| Metadata     | **Pinata / IPFS**                                    | Imágenes y JSON públicos de la colección y de los tres hitos.                                                 |
+| Fidelización | **Token-2022** (TokenMetadata)                       | Puntos de lealtad complementarios; no sustituyen al reconocimiento cNFT.                                      |
+| Despliegue   | **Vercel**                                           | Aplicación pública en `https://moto-ledger-cnfts-bubblegum.vercel.app/`.                                      |
+
+## Cómo funciona el flujo cNFT
 
 ```mermaid
 flowchart TD
-    A[Configurar Pinata] --> B[Seleccionar concesionario y wallet owner]
-    B --> C[Generar metadata de colección]
-    C --> D[Subir portada y JSON a Pinata]
-    D --> E[Crear colección Metaplex Core]
-    E --> F[Registrar colección en PDA Anchor]
-    F --> G[Subir metadata de Hito 1, 3 y 5]
-    G --> H[Guardar las URI de los hitos on-chain]
-    H --> I[Registrar ventas]
-    I --> J{¿Alcanza hito 1, 3 o 5?}
-    J -- No --> I
-    J -- Sí --> K[Crear Asset Core]
-    K --> L[Asignar NFT a la wallet del cliente]
-    L --> M[Mostrar NFT en Reconocimientos NFT]
+    A[Owner registra concesionario y ventas] --> B[PDA ConfiguracionCnft guarda árbol y colección]
+    B --> C[Metadata de hitos en IPFS y URIs en ReconocimientoColeccion]
+    C --> D[Se confirma una venta]
+    D --> E{¿Hito 1, 3 o 5?}
+    E -- No --> A
+    E -- Sí --> F[¿Hay wallet destino y metadata?]
+    F -- No --> G[Hito queda pendiente]
+    F -- Sí --> H[Transacción 1: Venta on-chain]
+    H --> I[Transacción 2: mintV2 en el árbol Bubblegum V2]
+    I --> J{DAS API indexa la hoja}
+    J -- Sí --> K[cNFT visible en Reconocimientos emitidos]
+    J -- No / fallo --> G
+    G --> L[Emisión manual o por lote desde Reconocimientos]
 ```
 
-> **Importante:** crear la colección no emite por sí solo los NFT de los clientes. Primero se crea y registra la colección; después se configuran las metadata de los hitos. Cada NFT se crea cuando una venta alcanza un hito o cuando se procesa un reconocimiento pendiente.
+1. **Árbol público:** se crea una vez, normalmente por el mentor, con profundidad 14 y buffer 64 (capacidad de 16,384 cNFTs). Su dirección se comparte y se valida antes de guardarse.
+2. **Colección cNFT:** cada concesionario crea una colección Core con el plugin `BubblegumV2`, o reutiliza una existente ya verificada. La dirección se guarda en `ConfiguracionCnft`.
+3. **Metadata de los hitos:** cada hito tiene su propia imagen JPG y su JSON público en IPFS. Las tres URI se guardan en `ReconocimientoColeccion` sin cambiar su layout.
+4. **Venta:** se registra primero. MotoLedger cuenta las ventas previas del cliente en ese concesionario para saber si corresponde el hito 1, 3 o 5.
+5. **Destino:** se usa la `WalletCliente` vinculada o el override opcional del formulario. Sin wallet, la venta se guarda igual y el reconocimiento queda pendiente.
+6. **Emisión:** se prepara `mintV2` y la wallet owner aprueba una **segunda transacción**. El `idCliente` se codifica en base36 dentro del nombre del cNFT para poder identificar duplicados vía DAS.
+7. **Indexación:** DAS es asíncrono. La app reintenta la lectura y, si la transacción ya confirmó pero DAS aún no muestra el asset, usa `parseLeafFromMintV2Transaction` para reconciliarlo.
 
-## Requisitos previos
+**La venta nunca depende del mint.** Un error en Bubblegum V2, en el RPC DAS o en la wallet destino no deshace la venta: el hito aparece en **Pendientes** para reintentarlo después.
 
-Antes de iniciar la configuración, asegúrate de tener:
+## Probar la app desplegada
 
-- Una wallet Solana compatible conectada a MotoLedger.
-- La wallet **owner** autorizada para administrar el concesionario.
-- El concesionario registrado y seleccionado en el dashboard.
-- SOL de Devnet para pagar las comisiones y la creación de cuentas durante las pruebas.
-- Una cuenta de [Pinata](https://www.pinata.cloud/) con un JWT y un gateway público configurado.
-- La wallet del cliente vinculada en MotoLedger para que pueda recibir su NFT.
+1. Abre **[https://moto-ledger-cnfts-bubblegum.vercel.app/](https://moto-ledger-cnfts-bubblegum.vercel.app/)**.
+2. Selecciona **Devnet** y conecta una wallet Solana.
+3. Elige un concesionario de demostración y abre **Reconocimientos NFT** para ver el árbol, la colección, los hitos y los cNFTs indexados.
+4. En **Ventas**, registra una venta para un cliente con wallet disponible. Si completa un hito, verás el cNFT en el panel de confirmación y en **Emitidos**.
+5. Abre el asset en Solana Explorer desde la lista de reconocimientos comprimidos.
 
-Los hitos se cuentan por la combinación **concesionario + cliente**. Una compra en otro concesionario no incrementa el progreso de este concesionario.
+No necesitas Pinata, Helius ni variables de entorno para esta prueba: el despliegue público ya las tiene configuradas.
 
-## 1. Configurar Pinata
+## Configuración paso a paso
 
-La aplicación sube a Pinata los archivos de imagen y sus documentos JSON. La carga se realiza desde una ruta del servidor; la wallet owner firma un mensaje para autorizar la operación.
+Estos pasos son necesarios solo si quieres **montar tu propia instancia**. Si solo quieres probar, usa la URL de arriba.
 
-Configura estas variables en el entorno de despliegue (por ejemplo, Vercel → Project Settings → Environment Variables) y en `.env.local` cuando trabajes localmente:
+### 1. Variables de entorno
+
+Copia `.env.example` a `.env.local` y configura:
 
 ```env
 PINATA_JWT=tu_jwt_privado_de_pinata
 NEXT_PUBLIC_GATEWAY_URL=https://tu-gateway.mypinata.cloud
+NEXT_PUBLIC_DAS_RPC_URL=https://devnet.helius-rpc.com/?api-key=TU_API_KEY
 ```
 
-| Variable | Uso | Exposición |
-| --- | --- | --- |
-| `PINATA_JWT` | Autoriza las cargas a Pinata desde el servidor. | **Privada. Nunca usar el prefijo `NEXT_PUBLIC_`.** |
-| `NEXT_PUBLIC_GATEWAY_URL` | Gateway HTTPS público para resolver los CID de IPFS. | Pública. |
+| Variable                  | Uso                                                                                  | Exposición                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `PINATA_JWT`              | Autoriza las cargas de imágenes y JSON a Pinata desde la ruta del servidor.          | **Privada. Nunca usar prefijo `NEXT_PUBLIC_`.**                      |
+| `NEXT_PUBLIC_GATEWAY_URL` | Gateway HTTPS público para resolver CIDs de IPFS y recuperar imágenes desde el JSON. | Pública.                                                             |
+| `NEXT_PUBLIC_DAS_RPC_URL` | RPC con soporte DAS para listar y consultar cNFTs (Helius Devnet en el ejemplo).     | Pública en el bundle del navegador: usa una clave limitada a Devnet. |
 
-**Pasos en Pinata:**
+En Vercel, agrega las mismas variables en **Project Settings → Environment Variables** y haz un nuevo deployment. Sin `NEXT_PUBLIC_DAS_RPC_URL`, el dashboard avisará y no podrá listar ni evitar duplicados.
 
-1. Crea o selecciona tu cuenta en Pinata.
-2. Genera un JWT con permisos suficientes para cargar archivos.
-3. Copia el JWT en `PINATA_JWT`.
-4. Configura el gateway público y coloca su dominio HTTPS en `NEXT_PUBLIC_GATEWAY_URL`.
-5. Guarda las variables y reinicia el servidor o realiza un nuevo deployment para que sean aplicadas.
+### 2. Wallet owner y concesionario
 
-La aplicación genera URI HTTPS con el gateway y la ruta `/ipfs/<CID>`. No introduzcas el JWT en el frontend, en el JSON público ni en el repositorio. Las URI que se guardan en Solana deben apuntar al JSON público, no a una página de administración de Pinata.
+- Conecta la wallet **owner** autorizada del concesionario.
+- Registra el concesionario si aún no existe y selecciónalo en el dashboard.
+- La wallet owner debe tener SOL de Devnet para comisiones y rentas del árbol/colección.
+- Vincula la `WalletCliente` de cada cliente en **Clientes**. Es el destino por defecto del cNFT.
 
-## 2. Generar la metadata y crear la colección Core
+### 3. Árbol y colección cNFT
 
-Esta operación se realiza una sola vez por concesionario, salvo que se esté recuperando el registro de una colección que ya fue creada.
+En **Reconocimientos NFT**:
 
-En el dashboard:
+1. Pega la dirección de un árbol público existente y pulsa **Validar árbol**, o despliega uno con **Crear árbol público** (el mentor suele hacerlo una sola vez).
+2. Genera y sube la metadata de la colección (**Automática** o **Personalizada**) para obtener la URL HTTPS del JSON.
+3. Pulsa **Crear colección Bubblegum V2**. La app crea la colección Core con el plugin `BubblegumV2` y después escribe árbol + colección en la PDA `ConfiguracionCnft`.
+4. Si la colección ya existe, usa **Usar una colección que ya creaste**; la app verifica que tenga `BubblegumV2` y actualiza la PDA.
+5. Para cambiar el par árbol/colección más adelante, usa **Cambiar árbol/colección**. La PDA se actualiza on-chain con la instrucción `configurar_cnft`.
 
-1. Conecta la wallet owner y selecciona el concesionario correcto.
-2. Abre **Reconocimientos NFT**.
-3. En el bloque de configuración de colección, si todavía no existe una colección registrada, encontrarás el apartado **Metadata de la colección**.
-4. Mantén seleccionada la opción **Automática**.
-5. Pulsa **Generar y subir metadata**.
-6. Aprueba desde tu wallet la firma del mensaje de autorización.
-7. Espera la confirmación de Pinata. La aplicación completará la URL HTTPS del JSON en el campo de metadata.
-8. Pulsa **Crear colección Core** y aprueba la transacción en tu wallet.
-9. MotoLedger crea la colección Metaplex Core y, a continuación, registra su dirección en la cuenta Anchor `ReconocimientoColeccion`.
+### 4. Metadata de los tres hitos
 
-### ¿Qué hace la opción Automática?
+Sube las tres imágenes y sus JSON desde **METADATA IPFS · Imágenes de los hitos**:
 
-La opción automática consulta los datos públicos del concesionario almacenados en Solana y prepara una portada PNG de 1024 × 1024 junto con su JSON:
-
-| Campo | Generación automática |
-| --- | --- |
-| Nombre | Nombre del concesionario + `Reconocimientos #ID` |
-| Símbolo | `ML` + ID del concesionario |
-| Descripción | Describe la colección oficial y los hitos de fidelidad |
-| Imagen | Portada generada por MotoLedger con el nombre e ID del concesionario |
-| Almacenamiento | Imagen y JSON públicos en Pinata/IPFS |
-
-La opción **Personalizada** permite introducir nombre, símbolo, descripción y seleccionar una imagen PNG, JPG o WEBP. En cualquiera de los dos modos, la wallet owner autoriza la carga.
-
-### Crear la colección en Solana
-
-El botón **Crear colección Core** utiliza el JSON HTTPS recién subido para crear la colección Metaplex Core. Luego el frontend envía una instrucción Anchor para guardar:
-
-- La dirección de la colección Core.
-- La URI de metadata de la colección.
-- La relación con el concesionario y la wallet owner.
-
-La creación de la colección Core y el registro Anchor son dos transacciones/operaciones diferenciadas. **Si la colección Core se creó pero falló el registro Anchor, no vuelvas a crear otra colección.** Copia la dirección existente, utiliza el apartado de recuperación/registro de colección existente y vuelve a registrar esa misma dirección.
-
-```mermaid
-flowchart TD
-    A[Automática o Personalizada] --> B[Generar imagen y JSON]
-    B --> C[Wallet owner firma autorización]
-    C --> D[Servidor valida firma y sube a Pinata]
-    D --> E[Se obtiene URI HTTPS del JSON]
-    E --> F[Crear colección Metaplex Core]
-    F --> G[Registrar dirección y URI en PDA Anchor]
-    G --> H[Colección lista]
-    G -. Si falla el registro .-> R[Registrar colección existente]
-    R --> H
-```
-
-## 3. Subir la metadata de los tres hitos
-
-Una vez registrada la colección, aparecerá el bloque **METADATA IPFS · Imágenes de los hitos**. Cada hito tiene su propia imagen JPG y su propio JSON público en Pinata. No se comparte el JSON entre hitos: cada NFT debe apuntar a la metadata que representa su reconocimiento.
+| Hito  | Nombre                | Significado                                                 |
+| ----- | --------------------- | ----------------------------------------------------------- |
+| **1** | **PRIMERA COMPRA**    | Primera compra registrada del cliente en ese concesionario. |
+| **3** | **CLIENTE FRECUENTE** | Tres compras en el mismo concesionario.                     |
+| **5** | **CLIENTE DESTACADO** | Cinco compras en el mismo concesionario.                    |
 
 <p align="center">
-  <img src="assets/recognitions/milestone-1.jpg" alt="Imagen de metadata del Hito 1: Primera compra" width="220">
-  <img src="assets/recognitions/milestone-3.jpg" alt="Imagen de metadata del Hito 3: Cliente frecuente" width="220">
-  <img src="assets/recognitions/milestone-5.jpg" alt="Imagen de metadata del Hito 5: Cliente destacado" width="220">
+  <img src="assets/recognitions/milestone-1.jpg" alt="Hito 1: Primera compra" width="220">
+  <img src="assets/recognitions/milestone-3.jpg" alt="Hito 3: Cliente frecuente" width="220">
+  <img src="assets/recognitions/milestone-5.jpg" alt="Hito 5: Cliente destacado" width="220">
 </p>
 
-| Hito | Nombre | Significado |
-| --- | --- | --- |
-| **1** | **PRIMERA COMPRA** | Reconoce la primera compra registrada por el cliente en ese concesionario. |
-| **3** | **CLIENTE FRECUENTE** | Reconoce que el cliente alcanzó tres compras en el mismo concesionario. |
-| **5** | **CLIENTE DESTACADO** | Reconoce que el cliente alcanzó cinco compras en el mismo concesionario. |
+Puedes usar los JPG incluidos en `assets/recognitions/` o seleccionar los tuyos. La vista previa muestra la imagen elegida al instante; si la metadata ya estaba subida, la imagen se recupera desde el JSON de IPFS. Las URI quedan guardadas en `hito1MetadataUri`, `hito3MetadataUri` y `hito5MetadataUri` de `ReconocimientoColeccion`.
 
-### Opción A — Subir los tres hitos juntos
+### 5. Emitir reconocimientos
 
-Es la forma recomendada para una primera configuración:
+- **Automático:** confirma una venta que alcance un hito. El owner firma la segunda transacción de mint.
+- **Pendientes:** en **Clientes que ya alcanzaron un hito**, usa **Emitir cNFT** o **Emitir todos los disponibles**. Puedes escribir una wallet destino en cada fila como override.
+- **Duplicados:** antes de emitir se consulta DAS; si la indexación va retrasada, se reintenta y se verifica la hoja con la firma de la transacción.
 
-1. Revisa las tres tarjetas de hito.
-2. Si quieres usar las imágenes incluidas en el repositorio, no necesitas seleccionar archivos: MotoLedger usa por defecto `assets/recognitions/milestone-1.jpg`, `milestone-3.jpg` y `milestone-5.jpg`.
-3. Si deseas imágenes propias, selecciona un archivo JPG en la tarjeta correspondiente.
-4. Pulsa **Subir los tres hitos**.
-5. Firma con la wallet owner cada autorización solicitada.
-6. La aplicación carga las imágenes y los JSON de los hitos que necesiten actualizarse, y finalmente guarda las tres URI de metadata en la PDA Anchor.
+### 6. Actualizar el programa (solo mantenimiento)
 
-El proceso conserva las metadata existentes cuando no necesitan reemplazarse. Si seleccionas una imagen nueva para un hito, se vuelve a generar y subir la metadata de ese hito.
+El programa compartido se actualiza con el keypair `owner-keypair.json` como upgrade authority:
 
-### Opción B — Subir un hito individual
-
-Utiliza **Subir solo este hito** en la tarjeta correspondiente cuando quieras configurar o reemplazar únicamente una imagen:
-
-1. Selecciona un JPG si deseas sustituir la imagen predeterminada.
-2. Pulsa **Subir solo este hito**.
-3. Firma el mensaje de autorización con la wallet owner.
-4. MotoLedger sube la imagen y su JSON a Pinata.
-5. La aplicación actualiza la URI de ese hito en la PDA Anchor, conservando las URI de los otros dos.
-
-### ¿Qué debes comprobar en cada tarjeta?
-
-- La vista previa debe mostrar la imagen que se utilizará para ese hito.
-- El estado debe indicar **Metadata configurada** después de completar la carga.
-- **Ver JSON en IPFS** debe abrir el documento público del hito.
-- Si necesitas sustituir una imagen, selecciona el nuevo JPG antes de pulsar el botón de carga.
-
-| Tarjeta | JSON independiente | Asset que utilizará al emitir |
-| --- | --- | --- |
-| Hito 1 · PRIMERA COMPRA | JSON propio en Pinata | URI del Hito 1 |
-| Hito 3 · CLIENTE FRECUENTE | JSON propio en Pinata | URI del Hito 3 |
-| Hito 5 · CLIENTE DESTACADO | JSON propio en Pinata | URI del Hito 5 |
-
-### Estructura conceptual de metadata
-
-Cada JSON público referencia su imagen mediante `image`. La estructura es compatible con metadata NFT y contiene, entre otros, nombre, símbolo, descripción, archivos y atributos:
-
-```json
-{
-  "name": "PRIMERA COMPRA",
-  "symbol": "ML-HITO-1",
-  "description": "El comienzo de una gran relación",
-  "image": "https://tu-gateway.mypinata.cloud/ipfs/<IMAGE_CID>",
-  "properties": {
-    "files": [
-      {
-        "uri": "https://tu-gateway.mypinata.cloud/ipfs/<IMAGE_CID>",
-        "type": "image/jpeg"
-      }
-    ]
-  },
-  "attributes": [
-    { "trait_type": "Hito", "value": 1 },
-    { "trait_type": "Plataforma", "value": "MotoLedger" }
-  ]
-}
+```bash
+solana program deploy target/deploy/registro.so \
+  --program-id 64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj \
+  --upgrade-authority ~/.config/solana/owner-keypair.json \
+  --url devnet
 ```
 
-> El ejemplo es ilustrativo. Los CID reales son generados por Pinata durante la carga. Los datos privados del cliente y los detalles de la venta no se publican en estos JSON.
+No uses `anchor deploy` con el keypair regenerado en `target/deploy/registro-keypair.json`: crearía un Program ID nuevo. Tras un cambio en el programa, regenera clientes con `npx codama run js` y actualiza `idl.json`.
 
-## 4. Emisión automática al alcanzar un hito
+## PDAs y fuente de verdad
 
-Una vez que la colección está registrada, las tres metadata están guardadas en Solana y el cliente tiene una wallet destinataria vinculada, MotoLedger puede emitir los reconocimientos durante el flujo normal de ventas.
+| Cuenta                    | Seeds / relación                                | Responsabilidad                                                                                                                                  |
+| ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ConfiguracionCnft`       | `[b"configuracion_cnft", concesionario, owner]` | **Fuente de verdad del cNFT:** árbol, colección y bump. Creada con `init_if_needed`; solo firma el owner del concesionario y puede actualizarse. |
+| `ReconocimientoColeccion` | `[b"reconocimiento_coleccion", concesionario]`  | Conserva la colección histórica, la metadata de colección y las URI de los hitos. **Su layout no ha cambiado.**                                  |
+| `WalletCliente`           | Asociada al `Cliente`                           | Wallet destino por defecto del reconocimiento. El override es solo del formulario, no una cuenta nueva.                                          |
+| `Venta`                   | Cuenta on-chain por venta                       | Base para calcular el progreso de 1, 3 y 5 compras.                                                                                              |
 
-### Condiciones para emitir
+> La colección de `ConfiguracionCnft` puede diferir de la colección antigua de `ReconocimientoColeccion`. Eso es esperado: la cuenta antigua se conserva para no romper proyectos previos y seguir guardando las URI de los hitos. Para emitir cNFTs se usa siempre la colección de la PDA cNFT.
 
-- La venta debe pertenecer al concesionario seleccionado.
-- El cliente debe alcanzar exactamente uno de los hitos configurados: 1, 3 o 5 compras.
-- El cliente debe tener una wallet destinataria asociada.
-- La colección Core debe estar registrada para ese concesionario.
-- La URI de metadata del hito correspondiente debe estar configurada.
-- El reconocimiento no debe existir previamente para ese cliente, concesionario e hito.
+## Compatibilidad con proyectos anteriores
 
-### ¿Qué ocurre cuando se confirma una venta?
+- No se modificó el tamaño ni el layout de ninguna cuenta existente.
+- Las instrucciones anteriores siguen disponibles.
+- Se agregó una única PDA auxiliar (`ConfiguracionCnft`) y la instrucción `configurar_cnft`.
+- La configuración ya no se guarda en `localStorage`: owner y concesionario determinan la PDA en Solana.
+- El flujo Metaplex Core permanece en el código como compatibilidad, pero no interviene en la emisión de reconocimientos actual.
 
-1. El owner registra y confirma la venta desde el módulo **Ventas**.
-2. MotoLedger actualiza el progreso del cliente contando sus ventas en ese concesionario.
-3. Si la venta completa el hito 1, 3 o 5, la aplicación obtiene la metadata correspondiente.
-4. Se prepara la creación de un Asset Metaplex Core con los Attributes del reconocimiento.
-5. La wallet owner aprueba la transacción de emisión.
-6. El NFT queda asignado a la wallet vinculada del cliente y aparece en el historial de **Reconocimientos NFT**.
+## Estado verificable en Devnet
 
-```mermaid
-sequenceDiagram
-    actor Owner as Wallet owner
-    participant UI as MotoLedger
-    participant Solana as Solana / Anchor
-    participant Core as Metaplex Core
-    participant Cliente as Wallet del cliente
-
-    Owner->>UI: Registra y confirma una venta
-    UI->>Solana: Guarda la cuenta Venta
-    Solana-->>UI: Venta confirmada
-    UI->>UI: Calcula compras del cliente en el concesionario
-    alt Se alcanza el hito 1, 3 o 5
-        UI->>UI: Verifica colección, metadata y wallet
-        UI->>Core: Prepara creación del Asset con JSON del hito
-        Owner->>UI: Aprueba transacción NFT
-        UI->>Core: Crea Asset Metaplex Core
-        Core->>Cliente: Asigna el NFT a su wallet
-        Core-->>UI: Asset creado
-    else No se alcanza un hito
-        UI-->>Owner: Continúa el flujo normal de ventas
-    end
-```
-
-**La venta y la emisión NFT son operaciones separadas.** La venta queda registrada primero. Si la transacción de Metaplex Core falla, la venta no se revierte; el reconocimiento se puede recuperar desde **Reconocimientos NFT → Clientes que ya alcanzaron un hito**.
-
-La emisión automática se refiere a que MotoLedger detecta el hito y prepara el NFT dentro del flujo de ventas. La transacción de creación del Asset sigue requiriendo la aprobación de la wallet owner.
-
-## 5. Procesar reconocimientos pendientes
-
-Este módulo también permite reconocer compras que ocurrieron antes de crear la colección o antes de cargar la metadata.
-
-1. Abre **Reconocimientos NFT** con la wallet owner y el concesionario correcto.
-2. Revisa el bloque **Clientes que ya alcanzaron un hito**.
-3. MotoLedger calcula los hitos a partir de las cuentas `Venta` históricas de ese concesionario.
-4. Comprueba cuáles ya tienen un Asset y cuáles siguen pendientes.
-5. Para emitir uno, pulsa **Emitir reconocimiento** en la fila del cliente.
-6. Para procesar todos los que estén listos, pulsa **Emitir todos los disponibles** y aprueba las transacciones solicitadas por la wallet.
-
-> [!WARNING]
-> Un reconocimiento está listo cuando el cliente tiene wallet destinataria y el hito tiene una URI de metadata configurada. Los clientes sin wallet o hitos sin metadata permanecen pendientes hasta completar esos requisitos.
-
-Antes de emitir, MotoLedger vuelve a consultar la colección para evitar duplicados. Los Assets ya existentes se omiten durante el procesamiento por lote.
-
-## Colección visual de los tres hitos
-
-Las imágenes iniciales están versionadas en `assets/recognitions/`:
-
-| Archivo | Uso |
-| --- | --- |
-| `milestone-1.jpg` | Primera compra |
-| `milestone-3.jpg` | Cliente frecuente |
-| `milestone-5.jpg` | Cliente destacado |
-
-Se pueden reemplazar desde el selector de archivos de cada tarjeta. La aplicación usa los JPG del repositorio como valores predeterminados cuando no se selecciona una imagen personalizada.
-
-## Qué se guarda en Solana y qué se guarda en IPFS
-
-| Componente | Datos / responsabilidad |
-| --- | --- |
-| **Programa Anchor** | Mantiene la PDA `ReconocimientoColeccion` con owner, concesionario, dirección de colección y URI de metadata de colección e hitos. |
-| **Metaplex Core Collection** | Representa la colección del concesionario y referencia la metadata pública de colección. |
-| **Metaplex Core Asset** | Representa cada reconocimiento NFT. Su owner es la wallet del cliente. |
-| **Attributes del Asset** | Relacionan el hito, la PDA del cliente, la PDA del concesionario y la PDA de la venta. |
-| **Pinata / IPFS** | Aloja la portada, las imágenes de hitos y sus documentos JSON públicos. |
-| **MotoLedger** | Calcula el progreso, detecta hitos, revisa Assets existentes y prepara las transacciones. |
-
-### PDA de configuración
-
-La cuenta Anchor `ReconocimientoColeccion` es la fuente de verdad de la asociación entre concesionario y colección.
-
-- **Seeds:** `[b"reconocimiento_coleccion", concesionario_pubkey]`.
-- **Campos principales:** owner, concesionario, dirección de colección Core, URI de metadata de colección, URI de metadata de hitos 1/3/5 y bump.
-- **`registrar_coleccion_reconocimientos`:** registra la colección Core en la PDA del concesionario.
-- **`actualizar_metadata_reconocimientos`:** actualiza las URI de metadata sin reemplazar la dirección de colección.
-- **Autorización:** las instrucciones requieren la firma de la wallet owner.
-
-### Configuración de los Assets
-
-Cada Asset se crea con:
-
-- La colección Core del concesionario.
-- La URI JSON del hito alcanzado.
-- La wallet del cliente como owner.
-- Un plugin `Attributes` con los campos `hito`, `cliente`, `concesionario` y `venta`.
-- El plugin `PermanentFreezeDelegate` con `frozen: true` y la autoridad de actualización de la colección.
-
-El cliente conserva la propiedad del NFT, pero no la autoridad de congelamiento.
-
-## Alcance y consideraciones técnicas
-
-- El progreso se calcula con las cuentas `Venta` del mismo concesionario y cliente; no utiliza el contador global del cliente.
-- La aplicación consulta los Assets Core para evitar emitir dos veces el mismo reconocimiento.
-- La venta se confirma primero; la emisión Core se realiza en una transacción posterior.
-- Los reconocimientos históricos se pueden emitir individualmente o en lote.
-- La comprobación de hitos y duplicados se realiza en el frontend en esta versión; no es una restricción anti-fraude impuesta por el programa Anchor.
-- El programa Anchor registra la dirección de colección y las URI, pero no deserializa ni verifica internamente el estado Metaplex Core. El frontend verifica la colección antes del registro.
-- La wallet con autoridad de actualización de la colección podría crear Assets fuera del dashboard. Una garantía anti-fraude más estricta requeriría validaciones y recibos únicos adicionales en el programa.
-
-## Probar la aplicación en Devnet
-
-1. Abre [MotoLedger](https://moto-ledger-nfts-metaplex-core.vercel.app/).
-2. Selecciona **Solana Devnet** y conecta la wallet owner de un concesionario de demostración.
-3. En **Reconocimientos NFT**, genera y sube la metadata de colección con la opción **Automática**.
-4. Pulsa **Crear colección Core** y aprueba la creación y el registro.
-5. Sube los tres hitos con **Subir los tres hitos**.
-6. Revisa los clientes con ventas históricas y emite pendientes, si los hay.
-7. Registra una venta que complete un hito para probar la detección y emisión desde el flujo de ventas.
-8. Comprueba el NFT en **Reconocimientos emitidos** y abre el Asset en Solana Explorer.
-
-La wallet owner necesita SOL de Devnet para las comisiones y la creación de cuentas. La wallet destinataria del cliente debe estar vinculada antes de la emisión.
+| Recurso                             | Dirección / enlace                                                                                                                                           |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Programa MotoLedger                 | [64dHK…AWCj](https://explorer.solana.com/address/64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj?cluster=devnet)                                                |
+| PDA `ConfiguracionCnft`             | [28BFeRT…igx](https://explorer.solana.com/address/28BFeRT2AXLkGXs9WgbLZa5XUk232n6uvh8k8j6M9igx?cluster=devnet)                                               |
+| Árbol público Bubblegum V2          | [9GucsTwa…uxw](https://explorer.solana.com/address/9GucsTwa7Z4gbfwffMNAR6zFE1vHeaFnsDD7ZNzdFuxw?cluster=devnet) · profundidad 14, buffer 64                  |
+| Colección cNFT                      | [2ejjn6TP…j8](https://explorer.solana.com/address/2ejjn6TPvZ9dcWzG2SkrZJBun7L4rqSdXEU8PKgeTGj8?cluster=devnet)                                               |
+| `ReconocimientoColeccion` histórico | [Fk35Fkw…Vgp](https://explorer.solana.com/address/Fk35Fkw77qzSjCjKFJbiCnyp4RGJCndM1d2TLKFJwVgp?cluster=devnet) · conserva la colección anterior `44B2mka…xC` |
+| Aplicación                          | [https://moto-ledger-cnfts-bubblegum.vercel.app/](https://moto-ledger-cnfts-bubblegum.vercel.app/)                                                           |
 
 ## Ejecución local
 
 Requisitos: Node.js 24 o superior, npm y una wallet compatible con Solana.
 
 ```bash
-git clone https://github.com/neocarvajal/moto-ledger-nfts-metaplex-core.git
-cd moto-ledger-nfts-metaplex-core
+git clone https://github.com/neocarvajal/moto-ledger-cNFTs-bubblegum-v2.git
+cd moto-ledger-cNFTs-bubblegum-v2
 npm install
-```
-
-Configura las variables de Pinata descritas anteriormente en `.env.local` y ejecuta:
-
-```bash
+cp .env.example .env.local   # completa las variables descritas arriba
 npm run dev
 ```
 
@@ -389,29 +223,16 @@ Comprobaciones disponibles:
 ```bash
 npm run typecheck
 npm run lint
-npm run test
 npm run build
+npm run test
 ```
 
-## Evidencia Devnet
+## Seguridad y límites
 
-Los siguientes enlaces corresponden a operaciones verificables de la demostración en Solana Devnet:
-
-| Evidencia | Recurso |
-| --- | --- |
-| Programa MotoLedger | [Ver programa](https://explorer.solana.com/address/64dHKqRTBciEidqLJqCvTWEGWkR1QqyYDZgomMt9AWCj?cluster=devnet) |
-| Colección Metaplex Core | [Ver colección](https://explorer.solana.com/address/96qVCAMTNx8KJnXFUt1BMGchps2TWMjed243HJwR1syn?cluster=devnet) |
-| Metadata de la colección | [Ver transacción de publicación](https://explorer.solana.com/tx/7aKYvu5XAFfzugHPP5Xi4NLYuj3XJyDxBJMJRmtrWAezPPJ5nazhEEfoAs2BcefzbvG9a96y2DqCqNn6P4DCAiV?cluster=devnet) |
-| NFT minteado al cliente por hito pendiente (transacción) | [Ver transacción de emisión](https://explorer.solana.com/tx/4QsbJYXu14CfTm7n329QonP4dm5taXxtkecue43qt89hd73Dg4XoeamfKbb9ZZwzvs9PPch6rQDE6jikaA8GTJoN?cluster=devnet) |
-| NFT minteado | [Ver Asset NFT](https://explorer.solana.com/address/HyC8HUK678LXM17e4QNcN77FUqnbbuxAdAYsU9XRFRmN?cluster=devnet) |
-
-Estas referencias documentan la creación de la colección, la publicación de su metadata y la emisión de un reconocimiento a la wallet del cliente desde el flujo de hitos pendientes.
-
-
-## Seguridad
-
-- No incluyas claves privadas, frases semilla ni tokens JWT de Pinata en el repositorio.
-- No publiques datos personales de los clientes en los JSON de metadata.
-- La wallet owner debe revisar y aprobar las transacciones que administra.
-- Las URI de metadata e imágenes son públicas y pueden ser consultadas por cualquier persona que conozca su dirección.
-- Solana es la fuente de verdad para las ventas, la asociación de la colección y los Assets NFT.
+- No incluyas claves privadas, frases semilla ni `PINATA_JWT` en el repositorio. `NEXT_PUBLIC_DAS_RPC_URL` es público en el navegador: usa una clave restringida a Devnet.
+- No publiques datos personales de los clientes en los JSON de metadata; el ID del cliente viaja codificado en base36 en el nombre del cNFT.
+- Las URI de metadata e imágenes son públicas y pueden ser consultadas por quien conozca el CID.
+- La wallet owner debe revisar y aprobar cada transacción de configuración y emisión.
+- DAS indexa de forma asíncrona: un cNFT recién minteado puede tardar unos segundos en aparecer en **Emitidos**.
+- El control de hitos y duplicados se hace en el cliente con datos on-chain y DAS; no es una restricción anti-fraude impuesta dentro del programa Anchor.
+- Solana es la fuente de verdad para ventas, wallets vinculadas, configuración cNFT y reconocimientos emitidos.
