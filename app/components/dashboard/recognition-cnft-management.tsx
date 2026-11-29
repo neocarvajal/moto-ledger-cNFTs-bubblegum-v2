@@ -30,6 +30,7 @@ import {
 import { REGISTRO_PROGRAM_ADDRESS } from "../../lib/moto-ledger/src/generated/programs";
 import {
   RECOGNITION_MILESTONES,
+  ipfsCidFromUri,
   normalizeRecognitionMetadataUri,
   type RecognitionConfig,
   type RecognitionMetadata,
@@ -67,15 +68,45 @@ function recognitionKey(customer: CustomerProgress, milestone: number) {
   return `${customer.address}:${milestone}`;
 }
 
-function metadataFromUri(uri: string, milestone?: RecognitionMilestone): RecognitionMetadata | undefined {
+function metadataFromUri(
+  uri: string,
+  milestone?: RecognitionMilestone,
+  imageUri?: string
+): RecognitionMetadata | undefined {
   if (!uri) return undefined;
   return {
     name: milestone ? `Reconocimiento ${milestone}` : "Colección de reconocimientos",
     symbol: milestone ? `ML-HITO-${milestone}` : "MOTO",
     description: milestone ? `Hito de compra ${milestone}` : "Colección de reconocimientos MotoLedger",
-    imageUri: "",
+    imageUri: imageUri ?? "",
     metadataUri: uri,
   };
+}
+
+/** Recovers the milestone image from the JSON already stored in IPFS. */
+async function resolveMilestoneImages(
+  uris: Record<RecognitionMilestone, string>
+) {
+  const images: Partial<Record<RecognitionMilestone, string>> = {};
+  await Promise.all(
+    RECOGNITION_MILESTONES.map(async (milestone) => {
+      const cid = ipfsCidFromUri(uris[milestone]);
+      if (!cid) return;
+      try {
+        const response = await fetch(
+          `/api/ipfs/metadata?cid=${encodeURIComponent(cid)}`
+        );
+        if (!response.ok) return;
+        const metadata = (await response.json()) as { image?: unknown };
+        if (typeof metadata.image === "string" && metadata.image) {
+          images[milestone] = metadata.image;
+        }
+      } catch {
+        // Gateway unavailable: the uploader keeps its default preview.
+      }
+    })
+  );
+  return images;
 }
 
 export function RecognitionCnftManagement({
@@ -124,13 +155,19 @@ export function RecognitionCnftManagement({
     if (account.data.concesionario !== concesionario || account.data.owner !== owner) {
       throw new Error("La configuración on-chain no corresponde al owner y concesionario seleccionados.");
     }
+    const milestoneUris: Record<RecognitionMilestone, string> = {
+      1: account.data.hito1MetadataUri,
+      3: account.data.hito3MetadataUri,
+      5: account.data.hito5MetadataUri,
+    };
+    const images = await resolveMilestoneImages(milestoneUris);
     const next: RecognitionConfig = {
       collection: account.data.collection,
       metadataUri: account.data.collectionMetadataUri,
       milestones: {
-        1: metadataFromUri(account.data.hito1MetadataUri, 1),
-        3: metadataFromUri(account.data.hito3MetadataUri, 3),
-        5: metadataFromUri(account.data.hito5MetadataUri, 5),
+        1: metadataFromUri(milestoneUris[1], 1, images[1]),
+        3: metadataFromUri(milestoneUris[3], 3, images[3]),
+        5: metadataFromUri(milestoneUris[5], 5, images[5]),
       },
     };
     setOnChainConfig(next);
@@ -252,18 +289,22 @@ export function RecognitionCnftManagement({
     const tx = await client.sendTransaction([ix]);
     const refreshed = await fetchReconocimientoColeccion(client.rpc, address(collectionPda));
     const data = refreshed.data;
+    const imageUriFor = (milestone: RecognitionMilestone) =>
+      next.milestones?.[milestone]?.imageUri ||
+      onChainConfig?.milestones?.[milestone]?.imageUri ||
+      "";
     setOnChainConfig({
       collection: data.collection,
       metadataUri: data.collectionMetadataUri,
       milestones: {
-        1: metadataFromUri(data.hito1MetadataUri, 1),
-        3: metadataFromUri(data.hito3MetadataUri, 3),
-        5: metadataFromUri(data.hito5MetadataUri, 5),
+        1: metadataFromUri(data.hito1MetadataUri, 1, imageUriFor(1)),
+        3: metadataFromUri(data.hito3MetadataUri, 3, imageUriFor(3)),
+        5: metadataFromUri(data.hito5MetadataUri, 5, imageUriFor(5)),
       },
     });
     setMetadataUri(data.collectionMetadataUri);
     notifyTransactionSuccess("Metadata de reconocimientos actualizada en Solana.", tx.context.signature);
-  }, [client, collectionPda, concesionario, signer, owner]);
+  }, [client, collectionPda, concesionario, signer, owner, onChainConfig]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     setBusy(key);

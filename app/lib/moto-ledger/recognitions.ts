@@ -71,6 +71,15 @@ export function recognitionMilestone(purchases: number): RecognitionMilestone | 
     : null;
 }
 
+/** Extracts an IPFS CID from a gateway URL or an ipfs:// URI. */
+export function ipfsCidFromUri(value: string) {
+  return (
+    value
+      .trim()
+      .match(/(?:^|\/)(b[a-z2-7]{20,}|Qm[1-9A-HJ-NP-Za-km-z]{44})(?:\/|$)/)?.[1] ?? ""
+  );
+}
+
 export function normalizeRecognitionMetadataUri(value: string) {
   let uri = value.trim();
   const githubBlob = uri.match(

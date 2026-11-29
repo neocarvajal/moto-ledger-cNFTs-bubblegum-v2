@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import milestone1Image from "@/assets/recognitions/milestone-1.jpg";
 import milestone3Image from "@/assets/recognitions/milestone-3.jpg";
 import milestone5Image from "@/assets/recognitions/milestone-5.jpg";
@@ -54,6 +54,16 @@ function defaultManualFields(milestone: RecognitionMilestone): ManualFields {
   };
 }
 
+function displayImageUri(value: string) {
+  if (!value.startsWith("ipfs://")) return value;
+  const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL?.trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  return gateway
+    ? `https://${gateway}/ipfs/${value.slice("ipfs://".length)}`
+    : value;
+}
+
 function requireHttpsUri(value: string, label: string) {
   const uri = value.trim();
   if (!/^https:\/\/\S+$/.test(uri)) {
@@ -95,6 +105,46 @@ export function RecognitionMilestoneUploader({
   }));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [filePreviews, setFilePreviews] = useState<
+    Partial<Record<RecognitionMilestone, string>>
+  >({});
+  const [ipfsImages, setIpfsImages] = useState<
+    Partial<Record<RecognitionMilestone, string>>
+  >({});
+  const previewsRef = useRef<Partial<Record<RecognitionMilestone, string>>>({});
+
+  const clearPreview = (milestone: RecognitionMilestone) => {
+    const url = previewsRef.current[milestone];
+    if (url) URL.revokeObjectURL(url);
+    previewsRef.current = { ...previewsRef.current, [milestone]: undefined };
+    setFilePreviews(previewsRef.current);
+  };
+
+  const selectFile = (
+    milestone: RecognitionMilestone,
+    file: File | undefined,
+    manualMode: boolean
+  ) => {
+    clearPreview(milestone);
+    const url = file ? URL.createObjectURL(file) : undefined;
+    previewsRef.current = { ...previewsRef.current, [milestone]: url };
+    setFilePreviews(previewsRef.current);
+    if (manualMode) {
+      updateManualFields(milestone, { file: file ?? null });
+    } else {
+      setFiles((current) => ({ ...current, [milestone]: file }));
+    }
+  };
+
+  useEffect(
+    () => () => {
+      Object.values(previewsRef.current).forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      previewsRef.current = {};
+    },
+    []
+  );
 
   const getManualFields = (milestone: RecognitionMilestone) =>
     manual[milestone] ?? defaultManualFields(milestone);
@@ -261,6 +311,11 @@ export function RecognitionMilestoneUploader({
         ? await saveManualMilestone(milestone)
         : await saveMilestone(milestone);
       await onSaved(next);
+      const imageUri = next.milestones?.[milestone]?.imageUri;
+      if (imageUri) {
+        setIpfsImages((current) => ({ ...current, [milestone]: imageUri }));
+      }
+      clearPreview(milestone);
       if (!manualMode) {
         setFiles((current) => ({ ...current, [milestone]: undefined }));
       }
@@ -297,12 +352,30 @@ export function RecognitionMilestoneUploader({
     setStatus("");
     try {
       let current = config;
+      const uploadedImages: Partial<Record<RecognitionMilestone, string>> = {};
       for (const milestone of MILESTONES) {
-        if (files[milestone] || !current.milestones?.[milestone]) {
-          current = await saveMilestone(milestone, current);
-        }
+        const manualMode = modes[milestone] === "manual";
+        const fields = getManualFields(milestone);
+        const shouldUpload = manualMode
+          ? Boolean(fields.file || fields.imageUri || fields.metadataUri)
+          : Boolean(files[milestone] || !current.milestones?.[milestone]);
+        if (!shouldUpload) continue;
+        current = manualMode
+          ? await saveManualMilestone(milestone, current)
+          : await saveMilestone(milestone, current);
+        const imageUri = current.milestones?.[milestone]?.imageUri;
+        if (imageUri) uploadedImages[milestone] = imageUri;
       }
       await onSaved(current);
+      if (Object.keys(uploadedImages).length) {
+        setIpfsImages((currentImages) => ({
+          ...currentImages,
+          ...uploadedImages,
+        }));
+      }
+      for (const milestone of MILESTONES) {
+        if (files[milestone]) clearPreview(milestone);
+      }
       setFiles({});
       setStatus(
         "Las metadata de reconocimiento quedaron cargadas y registradas en Solana."
@@ -347,9 +420,13 @@ export function RecognitionMilestoneUploader({
           const mode = modes[milestone] ?? "automatic";
           const fields = getManualFields(milestone);
           const preview =
-            saved?.imageUri ||
-            (mode === "manual" ? fields.imageUri : "") ||
-            DEFAULT_IMAGES[milestone].src;
+            displayImageUri(
+              filePreviews[milestone] ||
+                saved?.imageUri ||
+                ipfsImages[milestone] ||
+                (mode === "manual" ? fields.imageUri : "") ||
+                ""
+            ) || DEFAULT_IMAGES[milestone].src;
           return (
             <div
               key={milestone}
@@ -415,10 +492,7 @@ export function RecognitionMilestoneUploader({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     onChange={(event) =>
-                      setFiles((current) => ({
-                        ...current,
-                        [milestone]: event.target.files?.[0],
-                      }))
+                      selectFile(milestone, event.target.files?.[0], false)
                     }
                     className="block w-full text-[9px] text-[#68717b] file:mr-2 file:rounded-md file:border-0 file:bg-[#f2f3f5] file:px-2 file:py-1.5 file:text-[9px] file:font-semibold"
                   />
@@ -460,9 +534,7 @@ export function RecognitionMilestoneUploader({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     onChange={(event) =>
-                      updateManualFields(milestone, {
-                        file: event.target.files?.[0] ?? null,
-                      })
+                      selectFile(milestone, event.target.files?.[0], true)
                     }
                     className="block w-full text-[9px] text-[#68717b] file:mr-2 file:rounded-md file:border-0 file:bg-[#f2f3f5] file:px-2 file:py-1.5 file:text-[9px] file:font-semibold"
                   />
@@ -520,10 +592,11 @@ export function RecognitionMilestoneUploader({
         </p>
       )}
       <p className="mt-3 text-[9px] text-[#9299a1]">
-        El modo automático usa los JPG versionados en assets/recognitions (o los
-        archivos seleccionados) para los tres hitos. El modo manual permite
-        completar cada hito por separado: sube tu propia imagen con su JSON
-        generado o pega las URI públicas de Pinata. La wallet propietaria
+        La imagen elegida se ve de inmediato en la vista previa y, una vez
+        subida, se conserva desde IPFS. El modo automático usa los JPG
+        versionados en assets/recognitions si no seleccionas ningún archivo; el
+        modo manual permite completar cada hito por separado con tu propia
+        imagen y JSON o con URI públicas de Pinata. La wallet propietaria
         autoriza cada carga y firma la actualización de las URI en Solana.
       </p>
     </section>
