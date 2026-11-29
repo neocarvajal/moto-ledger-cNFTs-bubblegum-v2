@@ -12,6 +12,7 @@ export * from "./canjeServicio";
 export * from "./catalogoServicios";
 export * from "./cliente";
 export * from "./concesionario";
+export * from "./configuracionCnft";
 export * from "./garantia";
 export * from "./indiceWalletConcesionario";
 export * from "./kilometrajeMoto";

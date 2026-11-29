@@ -112,6 +112,38 @@ pub mod registro {
         Ok(())
     }
 
+    /// Stores the Bubblegum V2 tree/collection pair in a new PDA. Existing
+    /// recognition accounts keep their layout; this auxiliary account is the
+    /// only source of truth for the tree linked to an owner and dealership.
+    pub fn configurar_cnft(
+        context: Context<ConfigurarCnft>,
+        tree_address: Pubkey,
+        collection_address: Pubkey,
+    ) -> Result<()> {
+        require!(
+            tree_address != Pubkey::default()
+                && collection_address != Pubkey::default()
+                && tree_address != collection_address
+                && context.accounts.tree.lamports() > 0
+                && context.accounts.collection.lamports() > 0,
+            Errores::ConfiguracionCnftInvalida
+        );
+
+        let config = &mut context.accounts.configuracion_cnft;
+        config.owner = context.accounts.owner.key();
+        config.concesionario = context.accounts.concesionario.key();
+        config.tree = tree_address;
+        config.collection = collection_address;
+        config.bump = context.bumps.configuracion_cnft;
+
+        msg!(
+            "Configuracion cNFT guardada on-chain: tree {} collection {}",
+            tree_address,
+            collection_address
+        );
+        Ok(())
+    }
+
    pub fn configurar_garantia(
         context: Context<ConfigurarGarantia>,
         nombre_concesionario: String,
@@ -1861,6 +1893,8 @@ pub enum Errores {
     MetadataUriInvalida,
     #[msg("La coleccion de reconocimientos no es valida")]
     ColeccionInvalida,
+    #[msg("La configuracion cNFT no es valida")]
+    ConfiguracionCnftInvalida,
 }
 
 
@@ -2009,6 +2043,23 @@ pub struct ReconocimientoColeccion {
 
 impl ReconocimientoColeccion {
     pub const MAX_URI_LEN: usize = 200;
+    pub const LEN: usize = DISCRIMINATOR + Self::INIT_SPACE;
+}
+
+/// Auxiliary PDA that records which Bubblegum V2 tree belongs to a dealership.
+/// It is separate from ReconocimientoColeccion so existing accounts and their
+/// sizes remain unchanged.
+#[account]
+#[derive(InitSpace)]
+pub struct ConfiguracionCnft {
+    pub owner: Pubkey,
+    pub concesionario: Pubkey,
+    pub tree: Pubkey,
+    pub collection: Pubkey,
+    pub bump: u8,
+}
+
+impl ConfiguracionCnft {
     pub const LEN: usize = DISCRIMINATOR + Self::INIT_SPACE;
 }
 
@@ -2290,6 +2341,43 @@ pub struct ActualizarMetadataReconocimientos<'info> {
         constraint = reconocimiento_coleccion.concesionario == concesionario.key() @ Errores::ColeccionInvalida
     )]
     pub reconocimiento_coleccion: Account<'info, ReconocimientoColeccion>,
+}
+
+#[derive(Accounts)]
+#[instruction(tree_address: Pubkey, collection_address: Pubkey)]
+pub struct ConfigurarCnft<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+
+    #[account(
+        seeds = [b"concesionario", concesionario.nombre_concesionario.as_bytes(), owner.key().as_ref()],
+        bump,
+        constraint = concesionario.owner == owner.key() @ Errores::Unauthorized
+    )]
+    pub concesionario: Account<'info, Concesionario>,
+
+    /// CHECK: The frontend validates the Bubblegum V2 tree; the program only stores its address.
+    #[account(
+        constraint = tree.key() == tree_address @ Errores::ConfiguracionCnftInvalida
+    )]
+    pub tree: UncheckedAccount<'info>,
+
+    /// CHECK: The frontend validates the Core collection with BubblegumV2; the program only stores its address.
+    #[account(
+        constraint = collection.key() == collection_address @ Errores::ConfiguracionCnftInvalida
+    )]
+    pub collection: UncheckedAccount<'info>,
+
+    #[account(
+        init_if_needed,
+        payer = owner,
+        space = ConfiguracionCnft::LEN,
+        seeds = [b"configuracion_cnft", concesionario.key().as_ref(), owner.key().as_ref()],
+        bump
+    )]
+    pub configuracion_cnft: Account<'info, ConfiguracionCnft>,
+
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]

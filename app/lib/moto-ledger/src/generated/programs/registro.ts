@@ -40,6 +40,7 @@ import {
   getCatalogoServiciosCodec,
   getClienteCodec,
   getConcesionarioCodec,
+  getConfiguracionCnftCodec,
   getGarantiaCodec,
   getIndiceWalletConcesionarioCodec,
   getKilometrajeMotoCodec,
@@ -63,6 +64,8 @@ import {
   type ClienteArgs,
   type Concesionario,
   type ConcesionarioArgs,
+  type ConfiguracionCnft,
+  type ConfiguracionCnftArgs,
   type Garantia,
   type GarantiaArgs,
   type IndiceWalletConcesionario,
@@ -97,6 +100,7 @@ import {
   getActualizarServicioCatalogoInstructionAsync,
   getAgregarServicioCatalogoInstructionAsync,
   getCanjearServicioInstructionAsync,
+  getConfigurarCnftInstructionAsync,
   getConfigurarGarantiaInstructionAsync,
   getConfigurarProgramaFidelidadInstructionAsync,
   getDesvincularWalletClienteInstructionAsync,
@@ -119,6 +123,7 @@ import {
   parseActualizarServicioCatalogoInstruction,
   parseAgregarServicioCatalogoInstruction,
   parseCanjearServicioInstruction,
+  parseConfigurarCnftInstruction,
   parseConfigurarGarantiaInstruction,
   parseConfigurarProgramaFidelidadInstruction,
   parseDesvincularWalletClienteInstruction,
@@ -141,6 +146,7 @@ import {
   type ActualizarServicioCatalogoAsyncInput,
   type AgregarServicioCatalogoAsyncInput,
   type CanjearServicioAsyncInput,
+  type ConfigurarCnftAsyncInput,
   type ConfigurarGarantiaAsyncInput,
   type ConfigurarProgramaFidelidadAsyncInput,
   type DesvincularWalletClienteAsyncInput,
@@ -153,6 +159,7 @@ import {
   type ParsedActualizarServicioCatalogoInstruction,
   type ParsedAgregarServicioCatalogoInstruction,
   type ParsedCanjearServicioInstruction,
+  type ParsedConfigurarCnftInstruction,
   type ParsedConfigurarGarantiaInstruction,
   type ParsedConfigurarProgramaFidelidadInstruction,
   type ParsedDesvincularWalletClienteInstruction,
@@ -187,6 +194,7 @@ import {
   findCatalogoServiciosPda,
   findClientePda,
   findConcesionarioPda,
+  findConfiguracionCnftPda,
   findGarantiaPda,
   findIndiceWalletConcesionarioPda,
   findKilometrajeMotoPda,
@@ -209,6 +217,7 @@ export enum RegistroAccount {
   CatalogoServicios,
   Cliente,
   Concesionario,
+  ConfiguracionCnft,
   Garantia,
   IndiceWalletConcesionario,
   KilometrajeMoto,
@@ -282,6 +291,17 @@ export function identifyRegistroAccount(
     )
   ) {
     return RegistroAccount.Concesionario;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([244, 29, 47, 226, 145, 50, 102, 230])
+      ),
+      0
+    )
+  ) {
+    return RegistroAccount.ConfiguracionCnft;
   }
   if (
     containsBytes(
@@ -439,6 +459,7 @@ export enum RegistroInstruction {
   ActualizarServicioCatalogo,
   AgregarServicioCatalogo,
   CanjearServicio,
+  ConfigurarCnft,
   ConfigurarGarantia,
   ConfigurarProgramaFidelidad,
   DesvincularWalletCliente,
@@ -526,6 +547,17 @@ export function identifyRegistroInstruction(
     )
   ) {
     return RegistroInstruction.CanjearServicio;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([34, 116, 129, 186, 96, 235, 168, 22])
+      ),
+      0
+    )
+  ) {
+    return RegistroInstruction.ConfigurarCnft;
   }
   if (
     containsBytes(
@@ -731,6 +763,9 @@ export type ParsedRegistroInstruction<
       instructionType: RegistroInstruction.CanjearServicio;
     } & ParsedCanjearServicioInstruction<TProgram>)
   | ({
+      instructionType: RegistroInstruction.ConfigurarCnft;
+    } & ParsedConfigurarCnftInstruction<TProgram>)
+  | ({
       instructionType: RegistroInstruction.ConfigurarGarantia;
     } & ParsedConfigurarGarantiaInstruction<TProgram>)
   | ({
@@ -824,6 +859,13 @@ export function parseRegistroInstruction<TProgram extends string>(
       return {
         instructionType: RegistroInstruction.CanjearServicio,
         ...parseCanjearServicioInstruction(instruction),
+      };
+    }
+    case RegistroInstruction.ConfigurarCnft: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: RegistroInstruction.ConfigurarCnft,
+        ...parseConfigurarCnftInstruction(instruction),
       };
     }
     case RegistroInstruction.ConfigurarGarantia: {
@@ -966,6 +1008,8 @@ export type RegistroPluginAccounts = {
     SelfFetchFunctions<ClienteArgs, Cliente>;
   concesionario: ReturnType<typeof getConcesionarioCodec> &
     SelfFetchFunctions<ConcesionarioArgs, Concesionario>;
+  configuracionCnft: ReturnType<typeof getConfiguracionCnftCodec> &
+    SelfFetchFunctions<ConfiguracionCnftArgs, ConfiguracionCnft>;
   garantia: ReturnType<typeof getGarantiaCodec> &
     SelfFetchFunctions<GarantiaArgs, Garantia>;
   indiceWalletConcesionario: ReturnType<
@@ -1028,6 +1072,11 @@ export type RegistroPluginInstructions = {
     input: CanjearServicioAsyncInput,
     config?: { programAddress?: Address | HasAddress }
   ) => ReturnType<typeof getCanjearServicioInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  configurarCnft: (
+    input: ConfigurarCnftAsyncInput,
+    config?: { programAddress?: Address | HasAddress }
+  ) => ReturnType<typeof getConfigurarCnftInstructionAsync> &
     SelfPlanAndSendFunctions;
   configurarGarantia: (
     input: ConfigurarGarantiaAsyncInput,
@@ -1120,6 +1169,7 @@ export type RegistroPluginPdas = {
   walletCliente: typeof findWalletClientePda;
   kilometrajeMoto: typeof findKilometrajeMotoPda;
   canjeServicio: typeof findCanjeServicioPda;
+  configuracionCnft: typeof findConfiguracionCnftPda;
   concesionario: typeof findConcesionarioPda;
   moto: typeof findMotoPda;
   garantia: typeof findGarantiaPda;
@@ -1157,6 +1207,10 @@ export function registroProgram(
           ),
           cliente: addSelfFetchFunctions(client, getClienteCodec()),
           concesionario: addSelfFetchFunctions(client, getConcesionarioCodec()),
+          configuracionCnft: addSelfFetchFunctions(
+            client,
+            getConfiguracionCnftCodec()
+          ),
           garantia: addSelfFetchFunctions(client, getGarantiaCodec()),
           indiceWalletConcesionario: addSelfFetchFunctions(
             client,
@@ -1234,6 +1288,14 @@ export function registroProgram(
             addSelfPlanAndSendFunctions(
               client,
               getCanjearServicioInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              })
+            ),
+          configurarCnft: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getConfigurarCnftInstructionAsync(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               })
@@ -1405,6 +1467,11 @@ export function registroProgram(
             }),
           canjeServicio: (seeds, pdaConfig) =>
             findCanjeServicioPda(seeds, {
+              programAddress:
+                pdaConfig?.programAddress ?? config.programAddress,
+            }),
+          configuracionCnft: (seeds, pdaConfig) =>
+            findConfiguracionCnftPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),

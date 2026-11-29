@@ -11,51 +11,29 @@ import {
   type CnftTreeInfo,
   type IssuedCnft,
 } from "./cnft";
+import {
+  fetchMaybeConfiguracionCnft,
+} from "./src/generated/accounts/configuracionCnft";
+import { getConfigurarCnftInstructionAsync } from "./src/generated/instructions/configurarCnft";
+import { findConfiguracionCnftPda } from "./src/generated/pdas/configuracionCnft";
 
 /**
  * Dashboard-facing cNFT recognition operations.
  *
- * The tree/collection pair lives in localStorage per owner + dealership. The
- * collection address and the per-milestone metadata URIs remain in the existing
- * on-chain ReconocimientoColeccion account, so its layout is unchanged.
+ * The tree/collection pair lives in the on-chain ConfiguracionCnft PDA, scoped
+ * to the owner that created it and the dealership. The collection address and
+ * the per-milestone metadata URIs remain in the existing ReconocimientoColeccion
+ * account, so its layout is unchanged.
  */
 
 export type CnftConfig = {
+  owner: string;
+  concesionario: string;
   collection: string;
   tree: string;
 };
 
-const storagePrefix = "moto-ledger:cnft:";
-
-function storageKey(owner: string, dealership: string) {
-  return `${storagePrefix}${owner}:${dealership}`;
-}
-
-export function readCnftConfig(owner: string, dealership: string): CnftConfig | null {
-  if (typeof window === "undefined" || !owner || !dealership) return null;
-  try {
-    const raw = window.localStorage.getItem(storageKey(owner, dealership));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CnftConfig>;
-    if (!parsed.collection || !parsed.tree) return null;
-    return { collection: parsed.collection, tree: parsed.tree };
-  } catch {
-    return null;
-  }
-}
-
-export function saveCnftConfig(owner: string, dealership: string, config: CnftConfig | null) {
-  if (typeof window === "undefined" || !owner || !dealership) return;
-  try {
-    if (config) {
-      window.localStorage.setItem(storageKey(owner, dealership), JSON.stringify(config));
-    } else {
-      window.localStorage.removeItem(storageKey(owner, dealership));
-    }
-  } catch {
-    // Storage can be unavailable (private mode); the app stays usable.
-  }
-}
+type CnftRpc = Parameters<typeof fetchMaybeConfiguracionCnft>[0];
 
 function requireAddress(value: string, label: string) {
   try {
@@ -63,6 +41,56 @@ function requireAddress(value: string, label: string) {
   } catch {
     throw new Error(`${label} no es una dirección válida de Solana.`);
   }
+}
+
+/** Reads the authoritative tree/collection pair from the owner-linked PDA. */
+export async function readCnftConfigOnChain(
+  rpc: CnftRpc,
+  owner: string,
+  concesionario: string
+): Promise<CnftConfig | null> {
+  if (!owner || !concesionario) return null;
+  const [pda] = await findConfiguracionCnftPda({
+    owner: requireAddress(owner, "La wallet del concesionario"),
+    concesionario: requireAddress(concesionario, "El concesionario"),
+  });
+  const account = await fetchMaybeConfiguracionCnft(rpc, pda);
+  if (!account.exists) return null;
+  const data = account.data;
+  if (data.owner !== owner || data.concesionario !== concesionario) {
+    throw new Error("La configuración cNFT on-chain no corresponde al owner y concesionario seleccionados.");
+  }
+  return {
+    owner: data.owner,
+    concesionario: data.concesionario,
+    collection: data.collection,
+    tree: data.tree,
+  };
+}
+
+/** Writes or updates the PDA; it can be called again to change the tree. */
+export async function prepareCnftConfigInstruction({
+  ownerSigner,
+  concesionario,
+  tree,
+  collection,
+}: {
+  ownerSigner: TransactionSigner;
+  concesionario: string;
+  tree: string;
+  collection: string;
+}) {
+  const concesionarioAddress = requireAddress(concesionario, "El concesionario");
+  const treeAddress = requireAddress(tree, "El árbol configurado");
+  const collectionAddress = requireAddress(collection, "La colección configurada");
+  return getConfigurarCnftInstructionAsync({
+    owner: ownerSigner,
+    concesionario: concesionarioAddress,
+    tree: treeAddress,
+    collection: collectionAddress,
+    treeAddress,
+    collectionAddress,
+  });
 }
 
 export async function validateCnftTree(tree: string, owner: string): Promise<CnftTreeInfo> {

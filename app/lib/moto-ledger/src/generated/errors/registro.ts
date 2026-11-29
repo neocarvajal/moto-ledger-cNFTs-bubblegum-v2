@@ -103,6 +103,8 @@ export const REGISTRO_ERROR__KILOMETRAJE_DECRECIENTE = 0x1799; // 6041
 export const REGISTRO_ERROR__METADATA_URI_INVALIDA = 0x179a; // 6042
 /** ColeccionInvalida: La coleccion de reconocimientos no es valida */
 export const REGISTRO_ERROR__COLECCION_INVALIDA = 0x179b; // 6043
+/** ConfiguracionCnftInvalida: La configuracion cNFT no es valida */
+export const REGISTRO_ERROR__CONFIGURACION_CNFT_INVALIDA = 0x179c; // 6044
 
 export type RegistroError =
   | typeof REGISTRO_ERROR__ASOCIACION_CLIENTE_INACTIVA
@@ -114,6 +116,7 @@ export type RegistroError =
   | typeof REGISTRO_ERROR__CLIENTE_SIN_COMPRAS
   | typeof REGISTRO_ERROR__CLIENTE_YA_ASOCIADO
   | typeof REGISTRO_ERROR__COLECCION_INVALIDA
+  | typeof REGISTRO_ERROR__CONFIGURACION_CNFT_INVALIDA
   | typeof REGISTRO_ERROR__CONTADOR_INVALIDO
   | typeof REGISTRO_ERROR__DECIMALES_MINT_INVALIDOS
   | typeof REGISTRO_ERROR__DESCRIPCION_RECLAMACION_INVALIDA
@@ -162,6 +165,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [REGISTRO_ERROR__CLIENTE_SIN_COMPRAS]: `El cliente debe tener al menos una motocicleta comprada en este concesionario para vincular su wallet`,
     [REGISTRO_ERROR__CLIENTE_YA_ASOCIADO]: `El cliente ya esta asociado a este concesionario`,
     [REGISTRO_ERROR__COLECCION_INVALIDA]: `La coleccion de reconocimientos no es valida`,
+    [REGISTRO_ERROR__CONFIGURACION_CNFT_INVALIDA]: `La configuracion cNFT no es valida`,
     [REGISTRO_ERROR__CONTADOR_INVALIDO]: `Error: El contador ha alcanzado su valor máximo.`,
     [REGISTRO_ERROR__DECIMALES_MINT_INVALIDOS]: `El mint de fidelizacion debe tener cero decimales`,
     [REGISTRO_ERROR__DESCRIPCION_RECLAMACION_INVALIDA]: `La descripcion de la reclamacion no puede superar los 100 caracteres`,

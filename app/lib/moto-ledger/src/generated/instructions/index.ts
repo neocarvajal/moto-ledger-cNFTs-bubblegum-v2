@@ -12,6 +12,7 @@ export * from "./actualizarPuntosFidelidad";
 export * from "./actualizarServicioCatalogo";
 export * from "./agregarServicioCatalogo";
 export * from "./canjearServicio";
+export * from "./configurarCnft";
 export * from "./configurarGarantia";
 export * from "./configurarProgramaFidelidad";
 export * from "./desvincularWalletCliente";

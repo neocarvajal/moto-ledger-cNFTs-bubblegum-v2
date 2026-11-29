@@ -24,7 +24,7 @@ import {
   cnftAlreadyIssued,
   cnftIdFromTransaction,
   prepareCnftRecognition,
-  readCnftConfig,
+  readCnftConfigOnChain,
   type CnftConfig,
 } from "../../lib/moto-ledger/reconocimientosCnft";
 import { notifyTransactionSuccess } from "../../lib/transaction-toast";
@@ -500,7 +500,7 @@ export function SalesManagement({
                 3: { metadataUri: recognitionAccount.data.hito3MetadataUri },
                 5: { metadataUri: recognitionAccount.data.hito5MetadataUri },
               },
-              cnft: readCnftConfig(owner, concesionario),
+              cnft: await readCnftConfigOnChain(client.rpc, owner, concesionario),
             };
           }
         }

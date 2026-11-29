@@ -40,11 +40,11 @@ import {
   cnftAlreadyIssued,
   cnftIdFromTransaction,
   prepareCnftCollection,
+  prepareCnftConfigInstruction,
   prepareCnftRecognition,
   preparePublicCnftTree,
-  readCnftConfig,
+  readCnftConfigOnChain,
   readIssuedCnfts,
-  saveCnftConfig,
   validateCnftTree,
   verifyCnftCollection,
   type CnftConfig,
@@ -129,6 +129,7 @@ export function RecognitionCnftManagement({
   const [treeInput, setTreeInput] = useState("");
   const [treeInfo, setTreeInfo] = useState<CnftTreeInfo | null>(null);
   const [existingCollection, setExistingCollection] = useState("");
+  const [reconfiguring, setReconfiguring] = useState(false);
   const [customers, setCustomers] = useState<CustomerProgress[]>([]);
   const [issued, setIssued] = useState<IssuedCnft[]>([]);
   const [walletOverrides, setWalletOverrides] = useState<Record<string, string>>({});
@@ -185,16 +186,19 @@ export function RecognitionCnftManagement({
     setLoading(true);
     setError("");
     try {
-      await loadOnChainConfig();
-
-      const localConfig = readCnftConfig(owner, concesionario);
-      setCnftConfig(localConfig);
-      setTreeInput(localConfig?.tree ?? "");
-      if (localConfig) {
+      const onChain = await loadOnChainConfig();
+      const storedConfig = await readCnftConfigOnChain(client.rpc, owner, concesionario);
+      if (storedConfig && onChain && storedConfig.collection !== onChain.collection) {
+        throw new Error("La colección de la PDA cNFT no coincide con la colección registrada del concesionario.");
+      }
+      setCnftConfig(storedConfig);
+      setTreeInput(storedConfig?.tree ?? "");
+      setExistingCollection((current) => current || storedConfig?.collection || "");
+      if (storedConfig) {
         try {
-          setTreeInfo(await validateCnftTree(localConfig.tree, owner));
+          setTreeInfo(await validateCnftTree(storedConfig.tree, owner));
         } catch (treeError) {
-          console.warn("No se pudo validar el árbol guardado:", treeError);
+          console.warn("No se pudo validar el árbol on-chain:", treeError);
           setTreeInfo(null);
         }
       } else {
@@ -246,9 +250,9 @@ export function RecognitionCnftManagement({
       progress.sort((a, b) => b.purchases - a.purchases || a.name.localeCompare(b.name));
       setCustomers(progress);
 
-      if (localConfig) {
+      if (storedConfig) {
         try {
-          setIssued(await readIssuedCnfts(localConfig.collection));
+          setIssued(await readIssuedCnfts(storedConfig.collection));
         } catch (dasError) {
           setIssued([]);
           setError(dasError instanceof Error ? dasError.message : "No se pudo consultar la DAS API.");
@@ -369,11 +373,24 @@ export function RecognitionCnftManagement({
     });
     const tx = await client.sendTransaction(built.instructions);
     const registered = await registerOnChain(built.collection, uri);
-    const config = { collection: built.collection, tree: treeInput.trim() };
-    saveCnftConfig(owner, concesionario, config);
+    const configIx = await prepareCnftConfigInstruction({
+      ownerSigner: signer,
+      concesionario,
+      tree: treeInput.trim(),
+      collection: built.collection,
+    });
+    const configTx = await client.sendTransaction([configIx]);
+    const config = {
+      owner,
+      concesionario,
+      collection: built.collection,
+      tree: treeInput.trim(),
+    };
     setCnftConfig(config);
-    setResult(`Colección Bubblegum V2 creada${registered ? " y registrada on-chain" : ". La PDA ya tenía otra colección; este par cNFT quedó guardado en este navegador"}.`);
-    notifyTransactionSuccess("Colección cNFT creada.", tx.context.signature);
+    setReconfiguring(false);
+    setResult(`Colección Bubblegum V2 creada${registered ? " y registrada on-chain" : ". La PDA ya tenía otra colección"}. Árbol y colección guardados en la PDA cNFT.`);
+    notifyTransactionSuccess("Colección cNFT creada y configurada on-chain.", tx.context.signature);
+    notifyTransactionSuccess("Configuración cNFT guardada en Solana.", configTx.context.signature);
     await loadData();
   }), [client, signer, concesionario, loadData, metadataUri, nombreConcesionario, owner, registerOnChain, run, treeInput]);
 
@@ -384,12 +401,25 @@ export function RecognitionCnftManagement({
     await verifyCnftCollection(collection);
     const uri = normalizeRecognitionMetadataUri(metadataUri);
     await registerOnChain(collection, uri);
-    const config = { collection: collection.toString(), tree: treeInput.trim() };
-    saveCnftConfig(owner, concesionario, config);
+    const configIx = await prepareCnftConfigInstruction({
+      ownerSigner: signer,
+      concesionario,
+      tree: treeInput.trim(),
+      collection: collection.toString(),
+    });
+    const configTx = await client.sendTransaction([configIx]);
+    const config = {
+      owner,
+      concesionario,
+      collection: collection.toString(),
+      tree: treeInput.trim(),
+    };
     setCnftConfig(config);
-    setResult("Colección Bubblegum V2 existente configurada para este concesionario.");
+    setReconfiguring(false);
+    setResult("Colección Bubblegum V2 existente y árbol guardados on-chain para este concesionario.");
+    notifyTransactionSuccess("Configuración cNFT guardada en Solana.", configTx.context.signature);
     await loadData();
-  }), [signer, concesionario, existingCollection, loadData, metadataUri, owner, registerOnChain, run, treeInput]);
+  }), [client, signer, concesionario, existingCollection, loadData, metadataUri, owner, registerOnChain, run, treeInput]);
 
   const pending = useMemo(() => {
     const issuedKeys = new Set(issued.map((item) => `${item.customerId}:${item.milestone}`));
@@ -475,13 +505,19 @@ export function RecognitionCnftManagement({
     });
   }, [persistMetadata, run]);
 
-  const resetConfig = useCallback(() => {
-    saveCnftConfig(owner, concesionario, null);
-    setCnftConfig(null);
-    setTreeInput("");
-    setTreeInfo(null);
-    setResult("Configuración cNFT eliminada de este navegador.");
-  }, [concesionario, owner]);
+  const beginReconfiguration = useCallback(() => {
+    if (!cnftConfig) return;
+    setTreeInput(cnftConfig.tree);
+    setExistingCollection(cnftConfig.collection);
+    setReconfiguring(true);
+    setResult("Puedes guardar otro árbol o colección; la PDA se actualizará on-chain.");
+  }, [cnftConfig]);
+
+  const cancelReconfiguration = useCallback(() => {
+    setReconfiguring(false);
+    setTreeInput(cnftConfig?.tree ?? "");
+    setExistingCollection(cnftConfig?.collection ?? "");
+  }, [cnftConfig]);
 
   return (
     <div className="space-y-4">
@@ -504,7 +540,8 @@ export function RecognitionCnftManagement({
             <div className="rounded-lg border border-[#edf0f2] p-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[10px] font-bold text-[#555e68]">Árbol y colección</p>
-                {cnftConfig && <button type="button" onClick={resetConfig} disabled={busy !== null} className="text-[9px] font-semibold text-[#68717b] hover:text-[#e60012] disabled:opacity-50">Configurar otro</button>}
+                {cnftConfig && !reconfiguring && <button type="button" onClick={beginReconfiguration} disabled={busy !== null} className="text-[9px] font-semibold text-[#68717b] hover:text-[#e60012] disabled:opacity-50">Cambiar árbol/colección</button>}
+                {reconfiguring && <button type="button" onClick={cancelReconfiguration} disabled={busy !== null} className="text-[9px] font-semibold text-[#68717b] hover:text-[#e60012] disabled:opacity-50">Cancelar</button>}
               </div>
 
               {!process.env.NEXT_PUBLIC_DAS_RPC_URL && (
@@ -513,14 +550,14 @@ export function RecognitionCnftManagement({
 
               <label className="mt-3 block">
                 <span className="mb-1 block text-[9px] font-semibold text-[#68717b]">Dirección del árbol público</span>
-                <input value={treeInput} onChange={(event) => { setTreeInput(event.target.value); setTreeInfo(null); }} placeholder="Dirección del árbol compartido" spellCheck={false} disabled={busy !== null || Boolean(cnftConfig)} className="w-full rounded-lg border border-[#e2e5e8] px-3 py-2 font-mono text-[9px] outline-none focus:border-[#e60012]" />
+                <input value={treeInput} onChange={(event) => { setTreeInput(event.target.value); setTreeInfo(null); }} placeholder="Dirección del árbol compartido" spellCheck={false} disabled={busy !== null || (Boolean(cnftConfig) && !reconfiguring)} className="w-full rounded-lg border border-[#e2e5e8] px-3 py-2 font-mono text-[9px] outline-none focus:border-[#e60012]" />
               </label>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={() => void checkTree()} disabled={busy !== null || !treeInput.trim()} className="rounded-lg border border-[#e2e5e8] px-3 py-2 text-[9px] font-semibold text-[#555e68] hover:border-[#e60012] disabled:opacity-50">Validar árbol</button>
                 {treeInfo && <span className="self-center text-[9px] text-[#16845a]">{treeInfo.isPublic ? "Público" : "Propio"} · {treeInfo.minted}/{treeInfo.capacity} hojas</span>}
               </div>
 
-              {cnftConfig ? (
+              {cnftConfig && !reconfiguring ? (
                 <div className="mt-4 space-y-2 rounded-lg bg-[#f8f9fa] p-3">
                   <p className="text-[9px] font-semibold text-[#555e68]">Colección cNFT</p>
                   <a href={getExplorerUrl(`address/${cnftConfig.collection}`)} target="_blank" rel="noopener noreferrer" className="block break-all font-mono text-[9px] text-[#e60012] underline decoration-dotted underline-offset-2">{cnftConfig.collection} ↗</a>
