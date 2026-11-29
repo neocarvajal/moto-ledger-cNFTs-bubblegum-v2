@@ -9,7 +9,7 @@ MotoLedger registra las ventas de cada concesionario en **Solana** y reconoce la
 Cada reconocimiento es una **hoja de un árbol de Merkle**: no crea una cuenta NFT independiente, no paga renta por asset y se consulta mediante la **DAS API**. La configuración del árbol y de la colección vive en una **PDA on-chain**, así que la blockchain es la única fuente de verdad.
 
 <p align="center">
-  <img src="assets/moto-ledger-dashboard.png" alt="Dashboard de MotoLedger" width="100%">
+  <img src="assets/moto-ledger-cnft-preview.png" alt="Dashboard de MotoLedger" width="100%">
 </p>
 
 > **Red:** Solana Devnet  
